@@ -8,10 +8,7 @@ enum Snapshot {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         for scenario in Scenario.allCases {
             let store = UsageStore(scenario: scenario)
-            for skin in Skin.allCases {
-                save(Board(store: store).environment(\.skin, skin),
-                     to: dir.appendingPathComponent("\(skin.rawValue)-\(scenario.rawValue).png"))
-            }
+            save(Board(store: store), to: dir.appendingPathComponent("\(scenario.rawValue).png"))
         }
         print("snapshots → \(dir.path)")
     }

@@ -24,13 +24,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var widget: WidgetController?
 
-    private var skin: Skin = Skin(rawValue: UserDefaults.standard.string(forKey: "skin") ?? "") ?? .tech {
-        didSet {
-            UserDefaults.standard.set(skin.rawValue, forKey: "skin")
-            showWidget()
-        }
-    }
-
     private var widgetSize: WidgetSize = WidgetSize(rawValue: UserDefaults.standard.string(forKey: "widgetSize") ?? "") ?? .small {
         didSet {
             UserDefaults.standard.set(widgetSize.rawValue, forKey: "widgetSize")
@@ -90,10 +83,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store.apply(Scenario(rawValue: name) ?? .tight)
         }
 
-        if let i = args.firstIndex(of: "--skin"), i + 1 < args.count, let sk = Skin(rawValue: args[i + 1]) {
-            skin = sk
-        }
-
         store.start()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
@@ -123,7 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showWidget() {
         guard statusItem != nil else { return }
         widget?.close()
-        widget = WidgetController(store: store, size: widgetSize, skin: skin)
+        widget = WidgetController(store: store, size: widgetSize)
     }
 
     // MARK: Status item
@@ -157,17 +146,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         sizes.submenu = sub
         menu.addItem(sizes)
-        let looks = NSMenuItem(title: "外观", action: nil, keyEquivalent: "")
-        let lookMenu = NSMenu()
-        for sk in Skin.allCases {
-            let item = NSMenuItem(title: sk.title, action: #selector(pickSkin(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = sk.rawValue
-            item.state = sk == skin ? .on : .off
-            lookMenu.addItem(item)
-        }
-        looks.submenu = lookMenu
-        menu.addItem(looks)
         menu.addItem(.separator())
         let live = NSMenuItem(title: "实时数据", action: #selector(pickScenario(_:)), keyEquivalent: "")
         live.target = self
@@ -202,10 +180,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func pickScenario(_ sender: NSMenuItem) {
         store.apply((sender.representedObject as? String).flatMap(Scenario.init(rawValue:)))
-    }
-
-    @objc private func pickSkin(_ sender: NSMenuItem) {
-        if let raw = sender.representedObject as? String, let s = Skin(rawValue: raw) { skin = s }
     }
 
     @objc private func pickSize(_ sender: NSMenuItem) {

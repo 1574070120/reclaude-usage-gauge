@@ -66,7 +66,7 @@ final class WidgetController {
 
     private static let reach: CGFloat = 18, margin: CGFloat = 6
 
-    init(store: UsageStore, size widgetSize: WidgetSize, skin: Skin) {
+    init(store: UsageStore, size widgetSize: WidgetSize) {
         side = widgetSize.side
         let size = NSSize(width: side, height: side)
         panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
@@ -81,7 +81,7 @@ final class WidgetController {
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = true
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        let host = NSHostingView(rootView: DockableWidget(store: store, dock: dock, size: widgetSize).environment(\.skin, skin))
+        let host = NSHostingView(rootView: DockableWidget(store: store, dock: dock, size: widgetSize))
         host.sizingOptions = []          // the window changes size under the view, not the other way round
         panel.contentView = host
 

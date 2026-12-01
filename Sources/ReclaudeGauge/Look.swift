@@ -1,50 +1,21 @@
 import SwiftUI
 
-/// The instrument's look. Data and layout are the same in every skin; only material and colour change.
-enum Skin: String, CaseIterable {
-    case tech, mecha
-
-    var title: String {
-        switch self {
-        case .tech:  return "科技"
-        case .mecha: return "机甲"
-        }
-    }
-
+/// The instrument's look: white mecha armour with a navy cockpit display.
+enum Look {
     /// Small text, badges, the seconds sweep.
-    var accent: Color {
-        switch self {
-        case .tech:  return TechScale.cyan
-        case .mecha: return Color(red: 1.0, green: 0.80, blue: 0.20)
-        }
-    }
+    static let accent = Color(red: 1.0, green: 0.80, blue: 0.20)
+    static let tick = Color.white.opacity(0.5)
 
-    var tick: Color {
-        switch self {
-        case .tech:  return TechScale.cyan.opacity(0.45)
-        case .mecha: return Color.white.opacity(0.5)
-        }
-    }
-
-    /// LED blocks on the main arc: mecha has fewer, chunkier ones.
-    var leds: Int { self == .mecha ? 20 : TechScale.leds }
-    var band: CGFloat { self == .mecha ? 12 : 9 }
-    var ledGap: Double { self == .mecha ? 0.011 : 0.0068 }
+    /// LED blocks on the main arc: few, chunky ones.
+    static let leds = 20
+    static let band: CGFloat = 12
+    static let ledGap = 0.011
 
     /// The dial sits inside the armour's display recess, so it shrinks a little and rides up.
-    var dialScale: CGFloat { self == .mecha ? 0.9 : 1 }
-    var dialLift: CGFloat { self == .mecha ? -4 : 0 }
+    static let dialScale: CGFloat = 0.9
+    static let dialLift: CGFloat = -4
 
-    var statusLEDAt: CGPoint { self == .mecha ? CGPoint(x: 44, y: 6.5) : CGPoint(x: 22, y: 22) }
-}
-
-private struct SkinKey: EnvironmentKey { static let defaultValue: Skin = .tech }
-
-extension EnvironmentValues {
-    var skin: Skin {
-        get { self[SkinKey.self] }
-        set { self[SkinKey.self] = newValue }
-    }
+    static let statusLEDAt = CGPoint(x: 44, y: 6.5)
 }
 
 // MARK: - Mecha armour

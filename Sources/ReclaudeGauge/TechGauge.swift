@@ -15,9 +15,6 @@ enum TechScale {
     /// 0 → 7:30 position, 1 → 4:30, clockwise.
     static let start = 0.625, span = 0.75
     static func turn(_ f: Double) -> Double { start + span * f }
-
-    static let leds = 32
-    static let cyan = Color(red: 0.36, green: 0.86, blue: 1.0)
 }
 
 /// Curved LED blocks `range` (of `count`) along the 270° scale, as filled sectors `thickness` deep.
@@ -73,46 +70,6 @@ struct ScaleTicks: Shape {
     }
 }
 
-/// Octagon-ish plate: a rectangle with its corners cut off.
-struct Chamfer: Shape {
-    var cut: CGFloat
-    var inset: CGFloat = 0
-
-    func path(in rect: CGRect) -> Path {
-        let r = rect.insetBy(dx: inset, dy: inset), c = max(0, cut - inset * 0.4)
-        var p = Path()
-        p.move(to: CGPoint(x: r.minX + c, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX - c, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.minY + c))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - c))
-        p.addLine(to: CGPoint(x: r.maxX - c, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.minX + c, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.minX, y: r.maxY - c))
-        p.addLine(to: CGPoint(x: r.minX, y: r.minY + c))
-        p.closeSubpath()
-        return p
-    }
-}
-
-/// L-shaped brackets just inside each cut corner.
-struct Brackets: Shape {
-    var inset: CGFloat
-    var arm: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let r = rect.insetBy(dx: inset, dy: inset)
-        var p = Path()
-        for (x, y, dx, dy) in [(r.minX, r.minY, 1.0, 1.0), (r.maxX, r.minY, -1.0, 1.0),
-                               (r.minX, r.maxY, 1.0, -1.0), (r.maxX, r.maxY, -1.0, -1.0)] {
-            p.move(to: CGPoint(x: x + dx * arm, y: y))
-            p.addLine(to: CGPoint(x: x + dx * arm * 0.35, y: y))
-            p.addLine(to: CGPoint(x: x, y: y + dy * arm * 0.35))
-            p.addLine(to: CGPoint(x: x, y: y + dy * arm))
-        }
-        return p
-    }
-}
-
 /// The 270° the scale covers, as a pie slice reaching past the frame — a mask that keeps the bottom gap clear.
 struct ScaleSector: Shape {
     func path(in r: CGRect) -> Path {
@@ -155,58 +112,18 @@ struct Triangle: Shape {
     }
 }
 
-/// Dark instrument plate: chamfered, dot-grid, hairline frame, corner brackets.
-struct TechPlate: View {
-    var cut: CGFloat = 22
-    var tint: Color? = nil
-
-    var body: some View {
-        let shape = Chamfer(cut: cut)
-        ZStack {
-            shape.fill(LinearGradient(colors: [Color(red: 0.05, green: 0.08, blue: 0.12),
-                                               Color(red: 0.02, green: 0.03, blue: 0.05)],
-                                      startPoint: .top, endPoint: .bottom))
-            if let tint {
-                shape.fill(RadialGradient(colors: [tint.opacity(0.16), .clear],
-                                          center: .center, startRadius: 0, endRadius: 90))
-            }
-            Canvas { ctx, size in
-                let dot = Color.white.opacity(0.07)
-                for x in stride(from: 4.0, to: size.width, by: 8) {
-                    for y in stride(from: 4.0, to: size.height, by: 8) {
-                        ctx.fill(Path(ellipseIn: CGRect(x: x - 0.5, y: y - 0.5, width: 1, height: 1)), with: .color(dot))
-                    }
-                }
-            }
-            .clipShape(shape)
-            Chamfer(cut: cut, inset: 0.5)
-                .stroke(TechScale.cyan.opacity(0.30), lineWidth: 1)
-            Chamfer(cut: cut, inset: 3.5)
-                .stroke(Color.white.opacity(0.05), lineWidth: 1)
-        }
-    }
-}
-
 struct TechGaugeView: View {
     @ObservedObject var store: UsageStore
     var size: WidgetSize = .large
-    @Environment(\.skin) private var skin
 
     var body: some View {
         let s = store.session, w = store.weekly, now = store.now
         let tint = store.fresh ? s.color(at: now) : nil
 
         ZStack {
-            switch skin {
-            case .tech:
-                TechPlate(cut: 22, tint: tint)
-                Brackets(inset: 9, arm: 13)
-                    .stroke(TechScale.cyan.opacity(0.55), style: StrokeStyle(lineWidth: 1.2, lineCap: .square))
-            case .mecha:
-                MechaPlate(tint: tint)
-            }
+            MechaPlate(tint: tint)
             statusLED
-                .position(skin.statusLEDAt)
+                .position(Look.statusLEDAt)
 
             ZStack {
                 sweep(now: now, tone: s.color(at: now))
@@ -215,8 +132,8 @@ struct TechGaugeView: View {
                 mainDial(s, now: now)
                 centre(s, now: now)
             }
-            .scaleEffect(skin.dialScale)
-            .offset(y: skin.dialLift)
+            .scaleEffect(Look.dialScale)
+            .offset(y: Look.dialLift)
 
             // Below the arc, stacked like fuel gauges: the week's reset clock over the strips' far end,
             // then the week, then the first per-model limit (which resets with the week).
@@ -253,21 +170,21 @@ struct TechGaugeView: View {
             .animation(.easeInOut(duration: 0.5), value: blink)
             .background {
                 // On the armour the lamp needs a socket to sit in.
-                if skin == .mecha { Circle().fill(Color(white: 0.15)).frame(width: 7.5, height: 7.5) }
+                Circle().fill(Color(white: 0.15)).frame(width: 7.5, height: 7.5)
             }
     }
 
     private func mainDial(_ s: UsageWindow, now: Date) -> some View {
         let tone = s.color(at: now)
-        let n = skin.leds
+        let n = Look.leds
         let lit = min(n, Int((s.used * Double(n)).rounded()))
         let e = s.elapsed(at: now)
-        let band = skin.band, gap = skin.ledGap
+        let band = Look.band, gap = Look.ledGap
 
         return ZStack {
             // Scale: cyan ticks, red through the critical zone
             ScaleTicks(count: 40, majorEvery: 10, within: 0...Tone.criticalAt)
-                .stroke(skin.tick, lineWidth: 1)
+                .stroke(Look.tick, lineWidth: 1)
                 .frame(width: 152, height: 152)
             ScaleTicks(count: 40, majorEvery: 10, within: Tone.criticalAt...1)
                 .stroke(Tone.heat(1), lineWidth: 1.4)
@@ -314,7 +231,7 @@ struct TechGaugeView: View {
         let peak = max(s.activity.max() ?? 0, 0.0001)
         return Spokes(turns: s.activity.indices.map { TechScale.turn((Double($0) + 0.5) / n) },
                       lengths: s.activity.map { $0 > 0 ? 1.5 + 7 * CGFloat($0 / peak) : 0 },
-                      inset: skin.band / 2 + 3.5)
+                      inset: Look.band / 2 + 3.5)
             .stroke(tone.opacity(0.7), style: StrokeStyle(lineWidth: 1.6, lineCap: .butt))
     }
 
@@ -325,20 +242,20 @@ struct TechGaugeView: View {
         let tail = 0.12
         return Circle()
             .trim(from: 0, to: tail)
-            .stroke(AngularGradient(colors: [.clear, skin.accent.opacity(0.85)], center: .center,
+            .stroke(AngularGradient(colors: [.clear, Look.accent.opacity(0.85)], center: .center,
                                     startAngle: .zero, endAngle: .degrees(tail * 360)),
                     style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
             .rotationEffect(.degrees(-90 - tail * 360))
-            .shadow(color: skin.accent.opacity(0.8), radius: 2)
+            .shadow(color: Look.accent.opacity(0.8), radius: 2)
             .rotationEffect(.degrees(deg))
             .animation(.linear(duration: 1), value: deg)
             .mask(ScaleSector())   // stays over the scale; the open bottom belongs to the rows
     }
 
-    /// Rows sit under the arc's open end, centred on the plate (mecha: inside the display recess).
+    /// Rows sit under the arc's open end, inside the display recess.
     private var rowsOffset: CGFloat {
         let lines = (store.hasSecondary ? 2 : 0) + (store.models.isEmpty ? 0 : 1)
-        let base: CGFloat = skin == .mecha ? 60 : (size.compact ? 64 : 63)
+        let base: CGFloat = 60
         return lines >= 3 ? base - (size.compact ? 8 : 7) : base
     }
 
@@ -373,7 +290,7 @@ struct TechGaugeView: View {
         let tone = w.color(at: now)
         let cells = Cells(count: w.cells, gap: 2, radius: 0.8)
         return HStack(spacing: 5) {
-            WindowBadge(text: label, size: size.compact ? 9 : 7.5, color: skin.accent.opacity(0.85))
+            WindowBadge(text: label, size: size.compact ? 9 : 7.5, color: Look.accent.opacity(0.85))
                 .frame(width: c.badge, alignment: .trailing)
             ZStack(alignment: .leading) {
                 ZStack(alignment: .leading) {
@@ -407,7 +324,7 @@ struct TechGaugeView: View {
         let tone = s.color(at: now)
         return VStack(spacing: 1) {
             HStack(spacing: 4) {
-                WindowBadge(window: s, size: size.compact ? 10 : 8.5, color: skin.accent.opacity(0.9))
+                WindowBadge(window: s, size: size.compact ? 10 : 8.5, color: Look.accent.opacity(0.9))
                 Text(Fmt.pct(s.used))
                     .font(.num(size.compact ? 13 : 11, .bold))
                     .foregroundStyle(tone)
@@ -420,7 +337,7 @@ struct TechGaugeView: View {
                 .frame(height: 30)
             Text(Fmt.left(s.remaining(at: now)))
                 .font(.num(12, .medium))
-                .foregroundStyle(skin.accent.opacity(0.9))
+                .foregroundStyle(Look.accent.opacity(0.9))
         }
         .offset(y: -2)
     }
@@ -429,7 +346,6 @@ struct TechGaugeView: View {
 /// The dial parked at a screen edge: 5h used, reset clock and time left; the rim is how much is used.
 struct TechBall: View {
     @ObservedObject var store: UsageStore
-    @Environment(\.skin) private var skin
     static let side: CGFloat = 60
 
     var body: some View {
@@ -437,14 +353,12 @@ struct TechBall: View {
         let tone = s.color(at: now)
         let n = 20
         let lit = min(n, Int((s.used * Double(n)).rounded()))
-        let mecha = skin == .mecha
-        let ring: CGFloat = mecha ? 40 : 48
+        let ring: CGFloat = 40
         let navy = LinearGradient(colors: [Color(red: 0.10, green: 0.14, blue: 0.25), Color(red: 0.03, green: 0.05, blue: 0.11)],
                                   startPoint: .top, endPoint: .bottom)
 
         ZStack {
-            if mecha {
-                // Armour collar with a display set into it
+            // Armour collar with a display set into it
                 Circle().fill(LinearGradient(colors: [Color(white: 0.97), Color(red: 0.78, green: 0.80, blue: 0.85)],
                                              startPoint: .top, endPoint: .bottom))
                 Circle().strokeBorder(Color.black.opacity(0.35), lineWidth: 1)
@@ -455,28 +369,22 @@ struct TechBall: View {
                 Rectangle().fill(Color(red: 0.86, green: 0.16, blue: 0.18))
                     .frame(width: 8, height: 2.5)
                     .offset(y: -27.5)
-            } else {
-                Circle().fill(LinearGradient(colors: [Color(red: 0.05, green: 0.08, blue: 0.12),
-                                                      Color(red: 0.02, green: 0.03, blue: 0.05)],
-                                             startPoint: .top, endPoint: .bottom))
-                Circle().strokeBorder(TechScale.cyan.opacity(0.35), lineWidth: 1)
-            }
             ZStack {
-                LEDArc(count: n, range: lit..<n, thickness: mecha ? 4 : 3.5, gap: 0.012).fill(Color.white.opacity(0.1))
-                LEDArc(count: n, range: 0..<lit, thickness: mecha ? 4 : 3.5, gap: 0.012).fill(tone)
+                LEDArc(count: n, range: lit..<n, thickness: 4, gap: 0.012).fill(Color.white.opacity(0.1))
+                LEDArc(count: n, range: 0..<lit, thickness: 4, gap: 0.012).fill(tone)
                     .shadow(color: tone.opacity(0.8), radius: 3)
             }
             .frame(width: ring, height: ring)
             // Used / reset clock / time left — the same three facts as the big dial's centre.
             VStack(spacing: -1) {
                 Text(Fmt.pct(s.used))
-                    .font(.num(mecha ? 8.5 : 9, .bold))
+                    .font(.num(8.5, .bold))
                     .foregroundStyle(tone)
                     .shadow(color: tone.opacity(0.7), radius: 2)
-                Text(Fmt.clock(s.resetsAt)).font(.num(mecha ? 11 : 12, .semibold)).foregroundStyle(.white)
+                Text(Fmt.clock(s.resetsAt)).font(.num(11, .semibold)).foregroundStyle(.white)
                 Text(Fmt.left(s.remaining(at: now)))
-                    .font(.num(mecha ? 8.5 : 9, .medium))
-                    .foregroundStyle(skin.accent.opacity(0.9))
+                    .font(.num(8.5, .medium))
+                    .foregroundStyle(Look.accent.opacity(0.9))
             }
         }
         .frame(width: Self.side, height: Self.side)
