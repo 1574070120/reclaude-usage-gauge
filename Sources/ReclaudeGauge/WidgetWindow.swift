@@ -85,7 +85,7 @@ final class WidgetController {
         host.sizingOptions = []          // the window changes size under the view, not the other way round
         panel.contentView = host
 
-        if panel.setFrameUsingName("ClaudeMeter.widget") {
+        if panel.setFrameUsingName("ReclaudeGauge.widget") {
             // Saved at another size: keep the top-right corner where the user left it.
             let old = panel.frame
             panel.setFrame(NSRect(x: old.maxX - size.width, y: old.maxY - size.height,
@@ -101,7 +101,7 @@ final class WidgetController {
             centreY = d.object(forKey: "widgetDockY") != nil ? d.double(forKey: "widgetDockY") : panel.frame.midY
             if let f = frame(ball: true) { panel.setFrame(f, display: false) }
         }
-        panel.setFrameAutosaveName("ClaudeMeter.widget")
+        panel.setFrameAutosaveName("ReclaudeGauge.widget")
         panel.orderFrontRegardless()
 
         dock.onHover = { [weak self] inside in if inside { self?.peek() } }

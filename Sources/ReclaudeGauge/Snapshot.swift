@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// `ClaudeMeter --snapshot <dir>` renders one design board per scenario (for review without running the app).
+/// `ReclaudeGauge --snapshot <dir>` renders one design board per scenario (for review without running the app).
 @MainActor
 enum Snapshot {
     static func render(to dir: URL) {

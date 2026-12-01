@@ -3,13 +3,23 @@ import Foundation
 /// What to show and where each number comes from. Order is rank: the first metric is the headline
 /// (dial arc, big countdown, menu bar), the second is the inner ring, the rest are thin rows.
 ///
-/// ~/Library/Application Support/ClaudeMeter/config.json — no file means the Claude defaults below.
+/// ~/Library/Application Support/ReclaudeGauge/config.json — no file means the reclaude defaults below.
+/// Where the app keeps its own files (config, history).
+enum AppPaths {
+    static var dir: URL {
+        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ReclaudeGauge", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+}
+
 struct MeterConfig: Codable {
     struct Metric: Codable {
         var name: String
         /// Window length: "5h", "7d", "30m", "2w".
         var window: String
-        /// "claude:five_hour" · "claude:seven_day" · "claude:seven_day_<model>" · "command" · "file"
+        /// "reclaude:five_hour" · "reclaude:seven_day" · "reclaude:seven_day_<model>" · "command" · "file"
         var source: String
         /// source = command: a shell command that prints a reading as JSON.
         var command: String?
@@ -18,13 +28,13 @@ struct MeterConfig: Codable {
         var key: String?
 
         var length: TimeInterval { MeterConfig.length(window) ?? 5 * 3600 }
-        var isClaude: Bool { source.hasPrefix("claude:") }
+        var isReclaude: Bool { source.hasPrefix("reclaude:") }
     }
 
     var metrics: [Metric]
-    /// Also show any per-model weekly allowance the Claude sources report (e.g. Fable).
-    var claudeModels: Bool?
-    /// Seconds between polls of commands, files and the Claude usage endpoint. Default 300.
+    /// Also show any per-model weekly allowance reclaude reports (e.g. Fable).
+    var models: Bool?
+    /// Seconds between polls of commands and files. reclaude's file is checked every few seconds. Default 300.
     var refresh: Double?
     /// Seconds after which a reading is no longer shown as current. Default 1800.
     var staleAfter: Double?
@@ -35,12 +45,12 @@ struct MeterConfig: Codable {
 
     static let standard = MeterConfig(
         metrics: [
-            Metric(name: "5 小时", window: "5h", source: "claude:five_hour"),
-            Metric(name: "7 天", window: "7d", source: "claude:seven_day"),
+            Metric(name: "5 小时", window: "5h", source: "reclaude:five_hour"),
+            Metric(name: "7 天", window: "7d", source: "reclaude:seven_day"),
         ],
-        claudeModels: true, refresh: 300, staleAfter: 1800, tight: 10, critical: 90)
+        models: true, refresh: 300, staleAfter: 1800, tight: 10, critical: 90)
 
-    static var url: URL { Statusline.dir.appendingPathComponent("config.json") }
+    static var url: URL { AppPaths.dir.appendingPathComponent("config.json") }
 
     static var stamp: Date? {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
@@ -76,7 +86,7 @@ struct MeterConfig: Codable {
     }
 }
 
-/// Readings from anything that isn't Claude: a command's output or a file, as JSON —
+/// Readings from anything that isn't reclaude: a command's output or a file, as JSON —
 ///   { "used_percentage": 25, "resets_at": 1795072045 }
 /// `used_percentage` may instead be `utilization`, `percent`, or `used` + `limit`; `resets_at` is Unix seconds or an ISO 8601 string.
 enum ExternalSource {
@@ -89,37 +99,37 @@ enum ExternalSource {
         } else if m.source == "file", let path = m.path {
             let full = (path as NSString).expandingTildeInPath
             guard let d = try? Data(contentsOf: URL(fileURLWithPath: full)) else {
-                throw LiveError.source("读不到文件")
+                throw SourceError.source("读不到文件")
             }
             data = d
             if let m = (try? FileManager.default.attributesOfItem(atPath: full))?[.modificationDate] as? Date { taken = m }
         } else {
-            throw LiveError.source("来源没配完整")
+            throw SourceError.source("来源没配完整")
         }
         return (try parse(data, key: m.key), taken)
     }
 
     static func parse(_ data: Data, key: String?) throws -> UsageReading.Window {
         guard var node = try? JSONSerialization.jsonObject(with: data) else {
-            throw LiveError.source("输出不是 JSON")
+            throw SourceError.source("输出不是 JSON")
         }
         // `key` is a dotted path; a number steps into an array: "usage.limits.2".
         for part in (key ?? "").split(separator: ".") {
             if let dict = node as? [String: Any], let next = dict[String(part)] { node = next }
             else if let list = node as? [Any], let i = Int(part), list.indices.contains(i) { node = list[i] }
-            else { throw LiveError.source("没有 \(key ?? "") 这一段") }
+            else { throw SourceError.source("没有 \(key ?? "") 这一段") }
         }
         if node is NSNull { return .init(used: 0, resetsAt: nil) }   // window not open
-        guard let obj = node as? [String: Any] else { throw LiveError.source("\(key ?? "输出") 不是一个对象") }
+        guard let obj = node as? [String: Any] else { throw SourceError.source("\(key ?? "输出") 不是一个对象") }
         func num(_ k: String) -> Double? { (obj[k] as? NSNumber)?.doubleValue }
         let used: Double
         if let p = num("used_percentage") ?? num("utilization") ?? num("percent") { used = p / 100 }
         else if let u = num("used"), let l = num("limit"), l > 0 { used = u / l }
-        else { throw LiveError.source("缺少 used_percentage") }
+        else { throw SourceError.source("缺少 used_percentage") }
 
         var resets: Date?
         if let t = num("resets_at") { resets = Date(timeIntervalSince1970: t) }
-        else if let s = obj["resets_at"] as? String { resets = LiveSource.date(s) }
+        else if let s = obj["resets_at"] as? String { resets = ReclaudeSource.date(s) }
         return .init(used: min(1, max(0, used)), resetsAt: resets)
     }
 
@@ -130,11 +140,11 @@ enum ExternalSource {
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { throw LiveError.source("命令没跑起来") }
+        do { try p.run() } catch { throw SourceError.source("命令没跑起来") }
         DispatchQueue.global().asyncAfter(deadline: .now() + 10) { if p.isRunning { p.terminate() } }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        guard p.terminationStatus == 0 else { throw LiveError.source("命令退出码 \(p.terminationStatus)") }
+        guard p.terminationStatus == 0 else { throw SourceError.source("命令退出码 \(p.terminationStatus)") }
         return data
     }
 }

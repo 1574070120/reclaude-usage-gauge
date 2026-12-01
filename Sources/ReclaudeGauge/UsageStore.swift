@@ -165,14 +165,17 @@ final class UsageStore: ObservableObject {
     private var config = MeterConfig.standard
     private var configStamp: Date?
     private var configError: String?
-    /// Newest reading per source key ("claude:five_hour", "metric:2", …).
+    /// Newest reading per source key ("reclaude:five_hour", "metric:2", …).
     private var readings: [String: Held] = [:]
     private var lastSync: Date?          // when the headline metric was last read
-    private var sourceError: String?
+    private var externalError: String?   // from command / file metrics
+    private var reclaudeError: String?   // from reclaude's usage file
+    private var sourceError: String? { reclaudeError ?? externalError }
+    /// The reclaude account the held readings belong to; a switch drops them.
+    @Published private(set) var account: String?
     private var fileStamp = Date.distantPast
     private var lastAttempt = Date.distantPast
     private var nextAttempt = Date.distantPast
-    private var backoff: TimeInterval = 0
     private var refreshing = false
     private var history = History.load()
 
@@ -181,7 +184,7 @@ final class UsageStore: ObservableObject {
 
     private var pollEvery: TimeInterval { max(30, config.refresh ?? 300) }
     private var staleAfter: TimeInterval { max(60, config.staleAfter ?? 1800) }
-    private var usesClaude: Bool { config.metrics.contains { $0.isClaude } }
+    private var usesReclaude: Bool { config.metrics.contains { $0.isReclaude } }
 
     init(scenario: Scenario? = nil, now: Date = Date()) {
         self.scenario = scenario
@@ -250,7 +253,7 @@ final class UsageStore: ObservableObject {
         judge()
         let rolledOver = (!session.idle && session.remaining(at: now) <= 0) || (!weekly.idle && weekly.remaining(at: now) <= 0)
         if rolledOver { compose() }
-        if now >= nextAttempt || (rolledOver && backoff == 0 && now.timeIntervalSince(lastAttempt) >= 30) { refresh() }
+        if now >= nextAttempt || (rolledOver && now.timeIntervalSince(lastAttempt) >= 30) { refresh() }
     }
 
     // MARK: Config
@@ -269,67 +272,63 @@ final class UsageStore: ObservableObject {
 
     // MARK: Sources
 
+    /// Re-reads reclaude's file and polls command / file metrics.
     func refresh() {
         guard scenario == nil, !refreshing else { return }
         refreshing = true
         lastAttempt = Date()
         nextAttempt = lastAttempt.addingTimeInterval(pollEvery)
+        readFile()
         let specs = config.metrics
-        let claude = usesClaude
         Task {
             defer { refreshing = false }
             var errors: [String] = []
-
-            for (i, m) in specs.enumerated() where !m.isClaude {
+            for (i, m) in specs.enumerated() where !m.isReclaude {
                 do {
                     let (w, taken) = try await ExternalSource.read(m)
                     readings["metric:\(i)"] = Held(window: w, at: taken, name: nil)
                 } catch {
-                    errors.append("\(m.name)：\((error as? LiveError)?.message ?? error.localizedDescription)")
+                    errors.append("\(m.name)：\((error as? SourceError)?.message ?? error.localizedDescription)")
                 }
             }
-
-            if claude {
-                do {
-                    let r = try await LiveSource.fetch()
-                    backoff = 0
-                    hold(r, at: Date())
-                } catch {
-                    var why = (error as? LiveError)?.message ?? error.localizedDescription
-                    if case LiveError.rateLimited(let wait)? = error as? LiveError {
-                        // Back off: what the server asks for, else 2 → 4 → 8 … minutes, capped at 30.
-                        backoff = min(1800, max(120, backoff * 2))
-                        nextAttempt = Date().addingTimeInterval(max(wait ?? 0, backoff))
-                        why += "，\(Fmt.clock(nextAttempt)) 再试"
-                    }
-                    errors.append(why)
-                }
-            }
-
             guard scenario == nil else { return }
-            sourceError = errors.first
+            externalError = errors.first
             compose()
         }
     }
 
-    /// Readings Claude Code's status line saved for us — instant, and no rate limit to hit.
+    /// reclaude fetches usage on its own and keeps it in a file — cheap to check every few seconds.
     private func readFile() {
-        guard scenario == nil, usesClaude, let (reading, stamp) = Statusline.read(), stamp > fileStamp else { return }
-        fileStamp = stamp
-        hold(reading, at: stamp)
-        compose()
+        guard scenario == nil, usesReclaude else { return }
+        do {
+            let (acct, reading, at) = try ReclaudeSource.read()
+            if acct != account {
+                // Switched accounts in reclaude: what we held belongs to someone else.
+                account = acct
+                readings = readings.filter { !$0.key.hasPrefix("reclaude:") }
+                fileStamp = .distantPast
+            }
+            let changed = reclaudeError != nil
+            reclaudeError = nil
+            guard at > fileStamp else { if changed { judge() }; return }
+            fileStamp = at
+            hold(reading, at: at)
+            compose()
+        } catch {
+            let why = (error as? SourceError)?.message ?? error.localizedDescription
+            if why != reclaudeError { reclaudeError = why; judge() }
+        }
     }
 
-    /// Files a Claude reading under its keys; with two Claude sources, the newest reading wins.
+    /// Files a reclaude reading under its source keys.
     private func hold(_ r: UsageReading, at: Date) {
         func put(_ key: String, _ w: UsageReading.Window, name: String? = nil) {
-            if let old = readings[key], old.at >= at { return }
             readings[key] = Held(window: w, at: at, name: name)
         }
-        put("claude:five_hour", r.session)
-        put("claude:seven_day", r.weekly)
+        put("reclaude:five_hour", r.session)
+        put("reclaude:seven_day", r.weekly)
         for m in r.models {
-            put("claude:seven_day_" + m.name.lowercased(), m.window, name: m.name)
+            put("reclaude:seven_day_" + m.name.lowercased(), m.window, name: m.name)
         }
     }
 
@@ -337,8 +336,8 @@ final class UsageStore: ObservableObject {
     private func compose() {
         guard scenario == nil else { return }
         var specs = config.metrics
-        if config.claudeModels ?? false, usesClaude {
-            for key in readings.keys.sorted() where key.hasPrefix("claude:seven_day_") {
+        if config.models ?? false, usesReclaude {
+            for key in readings.keys.sorted() where key.hasPrefix("reclaude:seven_day_") {
                 guard !specs.contains(where: { $0.source == key }), let held = readings[key],
                       (held.window.resetsAt ?? .distantFuture) > Date() else { continue }
                 specs.append(.init(name: held.name ?? key, window: "7d", source: key))
@@ -347,7 +346,7 @@ final class UsageStore: ObservableObject {
 
         var windows: [UsageWindow] = []
         for (i, m) in specs.enumerated() {
-            let key = m.isClaude ? m.source : "metric:\(i)"
+            let key = m.isReclaude ? m.source : "metric:\(i)"
             if i == 0 { lastSync = readings[key]?.at }
             guard let held = readings[key] else {
                 // Nothing read yet: show an empty window, and leave its history alone.
@@ -470,10 +469,7 @@ struct History: Codable {
     var logs: [String: Log] = [:]
 
     private static var url: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("ClaudeMeter", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("history.json")
+        AppPaths.dir.appendingPathComponent("history.json")
     }
 
     static func load() -> History {

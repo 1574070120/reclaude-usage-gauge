@@ -46,30 +46,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
-        // Debug aid: check a saved usage response parses, without touching credentials or the network.
-        if let i = args.firstIndex(of: "--parse-usage"), i + 1 < args.count {
+        // Debug aid: check a reclaude usage.json parses (defaults to the selected account's file).
+        if let i = args.firstIndex(of: "--parse-usage") {
             do {
-                let r = try LiveSource.parse(Data(contentsOf: URL(fileURLWithPath: args[i + 1])))
-                for (name, w) in [("5h", r.session), ("7d", r.weekly)] {
+                let path: URL
+                if i + 1 < args.count { path = URL(fileURLWithPath: args[i + 1]) }
+                else if let account = ReclaudeSource.currentAccount() { path = ReclaudeSource.usageFile(for: account) }
+                else { throw SourceError.noAccount }
+                let r = try ReclaudeSource.parse(Data(contentsOf: path))
+                var rows = [("5h", r.session), ("7d", r.weekly)]
+                rows += r.models.map { ($0.name, $0.window) }
+                for (name, w) in rows {
                     print(name, Fmt.pct(w.used), w.resetsAt.map { Fmt.dayClock($0, now: Date()) } ?? "idle")
                 }
-            } catch { print("parse failed:", error) }
+            } catch { print("parse failed:", (error as? SourceError)?.message ?? "\(error)") }
             NSApp.terminate(nil)
             return
         }
-        // Dry-run a config: parse it and read every non-Claude metric once, printing what the dial would show.
+        // Dry-run a config: parse it and read every command / file metric once, printing what the dial would show.
         if let i = args.firstIndex(of: "--check-config"), i + 1 < args.count {
             Task {
                 do {
                     let config = try MeterConfig.load(from: URL(fileURLWithPath: args[i + 1]))
                     for m in config.metrics {
-                        if m.isClaude { print(m.name, "·", m.window, "· Claude 来源，运行时读取"); continue }
+                        if m.isReclaude { print(m.name, "·", m.window, "· reclaude 来源，运行时读取"); continue }
                         do {
                             let (w, _) = try await ExternalSource.read(m)
                             print(m.name, "·", m.window, "·", Fmt.pct(w.used), "·",
                                   w.resetsAt.map { Fmt.dayClock($0, now: Date()) } ?? "未开窗")
                         } catch {
-                            print(m.name, "· 失败：", (error as? LiveError)?.message ?? "\(error)")
+                            print(m.name, "· 失败：", (error as? SourceError)?.message ?? "\(error)")
                         }
                     }
                 } catch { print("配置文件有误：", error.localizedDescription) }
@@ -106,8 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func retireOlderInstances() {
         let me = ProcessInfo.processInfo.processIdentifier
         for app in NSWorkspace.shared.runningApplications where app.processIdentifier != me {
-            let isMeter = app.bundleIdentifier == "local.claudemeter"
-                || app.executableURL?.lastPathComponent == "ClaudeMeter"
+            let isMeter = app.bundleIdentifier == "local.reclaude-gauge"
+                || app.executableURL?.lastPathComponent == "ReclaudeGauge"
             guard isMeter else { continue }
             if !app.terminate() { kill(app.processIdentifier, SIGTERM) }
         }
@@ -124,6 +130,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showMenu() {
         let menu = NSMenu()
+        if store.scenario == nil, let account = store.account {
+            let item = NSMenuItem(title: "reclaude 账号 \(account)", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
         if let note = store.note {
             let item = NSMenuItem(title: note, action: nil, keyEquivalent: "")
             item.isEnabled = false
@@ -170,10 +181,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        let hook = NSMenuItem(title: "接入 Claude Code 状态栏", action: #selector(toggleStatusline), keyEquivalent: "")
-        hook.target = self
-        hook.state = Statusline.installed ? .on : .off
-        menu.addItem(hook)
+        let rec = NSMenuItem(title: "打开 reclaude 数据目录", action: #selector(openReclaude), keyEquivalent: "")
+        rec.target = self
+        menu.addItem(rec)
         let conf = NSMenuItem(title: "打开配置文件", action: #selector(openConfig), keyEquivalent: ",")
         conf.target = self
         menu.addItem(conf)
@@ -210,25 +220,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.open(MeterConfig.url)
     }
 
-    @objc private func toggleStatusline() {
-        let removing = Statusline.installed
-        let alert = NSAlert()
-        alert.messageText = removing ? "从 Claude Code 状态栏移除？" : "接入 Claude Code 状态栏？"
-        alert.informativeText = removing
-            ? "会把 ~/.claude/settings.json 里的状态栏设置恢复成接入前的样子。"
-            : "会修改 ~/.claude/settings.json 的状态栏命令：先把用量存一份给 Claude Meter，再原样交给你现在的状态栏，显示不变。改之前会备份为 settings.json.claude-meter-backup。接入后新开的 Claude Code 会话生效。"
-        alert.addButton(withTitle: removing ? "移除" : "接入")
-        alert.addButton(withTitle: "取消")
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        do {
-            if removing { try Statusline.uninstall() } else { try Statusline.install() }
-        } catch {
-            let failed = NSAlert()
-            failed.messageText = "没有改成"
-            failed.informativeText = error.localizedDescription
-            failed.runModal()
-        }
+    @objc private func openReclaude() {
+        NSWorkspace.shared.open(ReclaudeSource.root)
     }
 
     @objc private func toggleLoginItem() {

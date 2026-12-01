@@ -1,6 +1,6 @@
-# Claude Meter · 设计文档
+# Reclaude Gauge · 设计文档
 
-> 一眼看清 Claude 的额度：5 小时窗口什么时候重置（本地时间），周额度还剩多少。
+> 一眼看清 reclaude 当前账号的 Claude 额度：5 小时窗口什么时候重置（本地时间），周额度还剩多少。
 
 ## 1. 问题
 
@@ -15,7 +15,7 @@
 **目标**
 
 - 界面不需要图例和说明文字就能读懂（见 §3）
-- 不绑定账号：指标和取数方式由配置文件决定，Claude 只是默认预设（见 §6）
+- 默认读 reclaude 当前账号的用量（见 §7）；指标和取数方式也可以由配置文件决定（见 §6）
 - 不点击、不切换窗口，就能看到 3 个数：**5h 重置倒计时 + 重置钟点**、**5h 已用 %**、**周已用 %**
 - 所有时间按系统时区（北京时间）显示，不出现 UTC
 - 用"节奏"代替"用量"表达风险：已用 % 对比窗口已过去的 %，并给出按此节奏用尽的钟点
@@ -108,15 +108,15 @@
 
 ## 6. 配置：显示什么、数字从哪来
 
-应用不绑定 Claude 账号。显示哪些指标、各自从哪取数，都写在 `~/Library/Application Support/ClaudeMeter/config.json`（菜单"打开配置文件"），保存后几秒内自动生效。没有这个文件时用下面的 Claude 默认值。
+显示哪些指标、各自从哪取数，都写在 `~/Library/Application Support/ReclaudeGauge/config.json`（菜单"打开配置文件"），保存后几秒内自动生效。没有这个文件时用下面的 reclaude 默认值。
 
 ```json
 {
   "metrics": [
-    { "name": "5 小时", "window": "5h", "source": "claude:five_hour" },
-    { "name": "7 天",   "window": "7d", "source": "claude:seven_day" }
+    { "name": "5 小时", "window": "5h", "source": "reclaude:five_hour" },
+    { "name": "7 天",   "window": "7d", "source": "reclaude:seven_day" }
   ],
-  "claudeModels": true,
+  "models": true,
   "refresh": 300,
   "staleAfter": 1800,
   "tight": 10,
@@ -136,10 +136,10 @@
 | 字段 | 含义 |
 | --- | --- |
 | `window` | 窗口长度：`30m` `5h` `7d` `2w`。决定弧下的条切几格（按天，超过 10 天按周）和徽章上的字 |
-| `source` | `claude:five_hour`、`claude:seven_day`、`claude:seven_day_<模型>`，或 `command`、`file` |
+| `source` | `reclaude:five_hour`、`reclaude:seven_day`、`reclaude:seven_day_<模型>`，或 `command`、`file` |
 | `command` | `source` 为 `command` 时：一条 shell 命令，每次刷新执行一次，10 秒超时 |
 | `path` / `key` | `source` 为 `file` 时：JSON 文件路径；`key` 可选，是点分路径，数字表示数组下标（`usage.limits.2`）。读数时间取文件的修改时间 |
-| `claudeModels` | 自动追加 Claude 来源报告的按模型周额度（如 Fable） |
+| `models` | 自动追加 reclaude 报告的按模型周额度（如 Fable） |
 | `refresh` | 多少秒取一次数，默认 300，最小 30 |
 | `staleAfter` | 读数超过多少秒就不再当作当前值，默认 1800 |
 | `tight` / `critical` | 超前多少个百分点算吃紧、用到百分之多少算告急，默认 10 / 90 |
@@ -159,42 +159,25 @@
 改完可以先干跑一遍，看每个指标读出来是什么：
 
 ```bash
-swift run ClaudeMeter --check-config ~/Library/Application\ Support/ClaudeMeter/config.json
+swift run ReclaudeGauge --check-config ~/Library/Application\ Support/ReclaudeGauge/config.json
 ```
 
-## 7. Claude 数据源
+## 7. reclaude 数据源
 
-两个来源同时用，谁的读数新就用谁的。
+本应用服务于 reclaude（命令 `rec`）：它管理多个 Claude 账号，每个账号的 Claude Code 配置在 `~/.rec/claude/accounts/<账号>/config`，并且会自己拉取用量、写到本地。仪表直接读这份文件，不碰令牌、不发网络请求、没有限流。
 
-| | 来源 | 特点 |
-| --- | --- | --- |
-| 主 | **Claude Code 状态栏**：Claude Code 每次刷新状态栏都会把 `rate_limits`（5h / 7d 的已用百分比和重置时间）交给状态栏命令，这是[文档里写明的字段](https://code.claude.com/docs/en/statusline) | 不碰令牌、没有限流、几乎实时；但只有终端里的 Claude Code 在用时才更新 |
-| 辅 | **用量接口**：读 Claude Code 存在钥匙串里的令牌，请求 `api.anthropic.com/api/oauth/usage` | 能覆盖桌面端和网页端的用量；但接口不公开、限流很严（实测每分钟一次就会 429） |
+| 文件 | 作用 |
+| --- | --- |
+| `~/.rec/claude/current` | 当前选中的账号 id |
+| `~/.rec/claude/accounts/<id>/usage.json` | reclaude 拉到的用量：`usage.five_hour` / `usage.seven_day`（`utilization` + `resets_at`），按模型的周额度在 `usage.limits` 里（`kind: weekly_scoped`，带 `display_name`），读数时间是 `fetched_at_ms` |
 
-**状态栏接入**（`Statusline.swift`，菜单里"接入 Claude Code 状态栏"）：
+（`ReclaudeSource.swift`）
 
-- 装一个小脚本，只把 `rate_limits` 这一段存到 `~/Library/Application Support/ClaudeMeter/usage.json`
-- 然后把原始数据原样交给接入前的状态栏命令，原来的状态栏显示不变
-- 修改 `~/.claude/settings.json` 前先备份，菜单里再点一次即可恢复原样
-- 如果别的工具之后重写了状态栏设置，菜单里的勾会消失，重新接入即可
-
-**用量接口**（`LiveSource.swift`）：
-
-- 自动发现登录：列出钥匙串里所有 `Claude Code-credentials*` 条目和 `~/.claude*/.credentials.json`，按最近更新逐个尝试，记住上次成功的那个。列举只读条目名和日期
-- 令牌现读现用，只发往 `api.anthropic.com`，不落盘、不打日志、不替 Claude Code 刷新
-- 5 分钟拉一次；被限流时按服务器给的等待时间退避，没给就 2 → 4 → 8 分钟递增、最长 30 分钟
-
-**不改配置也能喂数**：Claude 来源实际读的是 `~/Library/Application Support/ClaudeMeter/usage.json`，任何脚本或工具按下面的格式写这个文件，仪表就会显示，文件的修改时间即读数时间：
-
-```json
-{
-  "five_hour":       { "used_percentage": 25, "resets_at": 1795072045 },
-  "seven_day":       { "used_percentage": 40, "resets_at": 1795514400 },
-  "seven_day_model": { "name": "Fable", "used_percentage": 19, "resets_at": 1795514400 }
-}
-```
-
-`resets_at` 是 Unix 秒；缺哪一段就当那个窗口没开。
+- 每 5 秒检查一次文件，读数时间变了才更新，开销可以忽略
+- 跟随 `current`：在 reclaude 里切换账号后，旧账号的读数立即丢弃，菜单顶部显示当前账号
+- `available: false`、文件缺失、还没选账号时，菜单顶部写明原因
+- 数据目录可以用环境变量 `RECLAUDE_HOME` 改到别处（默认 `~/.rec/claude`）
+- 菜单里"打开 reclaude 数据目录"可直接定位到这些文件
 
 **历史**：每次读数记一笔到 `history.json`，仪表内圈的用量竖条用的就是它，应用没运行的时段留空。
 
@@ -210,12 +193,11 @@ swift run ClaudeMeter --check-config ~/Library/Application\ Support/ClaudeMeter/
 - 时区：一律跟随系统设置。启动时丢弃继承来的 `TZ` 环境变量，否则从终端或别的工具里启动时，所有钟点会跟着那个环境的时区走
 
 ```
-Sources/ClaudeMeter/
+Sources/ReclaudeGauge/
 ├── App.swift            入口、菜单栏图标与菜单
-├── Config.swift         配置文件、命令 / 文件来源
+├── Config.swift         配置文件、命令 / 文件来源、应用数据目录
 ├── UsageStore.swift     数据模型、刷新调度、用量历史、演示场景
-├── Statusline.swift     状态栏接入：安装脚本、读取本地用量
-├── LiveSource.swift     用量接口：发现登录、请求、解析
+├── ReclaudeSource.swift reclaude 来源：当前账号、读取并解析 usage.json
 ├── Components.swift     格式化、窗口徽章、刻度零件、悬停检测（贴边收球用）
 ├── TechGauge.swift      仪表、LED 刻度、贴边小球
 ├── Skin.swift           外观：科技 / 机甲的配色、尺寸和机甲装甲面板
@@ -226,17 +208,18 @@ Sources/ClaudeMeter/
 ## 9. 运行
 
 ```bash
-scripts/bundle.sh                     # 生成 dist/ClaudeMeter.app，拖进"应用程序"即可
-swift run ClaudeMeter                 # 直接跑，实时数据
-swift run ClaudeMeter --skin mecha    # 指定外观：tech | mecha（会记住）
-swift run ClaudeMeter --demo tight    # 演示数据：easy | tight | critical
-swift run ClaudeMeter --snapshot docs/snapshots   # 重新导出设计稿
+scripts/bundle.sh                     # 生成 dist/ReclaudeGauge.app，拖进"应用程序"即可
+swift run ReclaudeGauge               # 直接跑，实时数据
+swift run ReclaudeGauge --skin mecha  # 指定外观：tech | mecha（会记住）
+swift run ReclaudeGauge --demo tight  # 演示数据：easy | tight | critical
+swift run ReclaudeGauge --snapshot docs/snapshots   # 重新导出设计稿
 ```
 
-菜单栏图标：左右键都出菜单。菜单里可以调仪表大小、切外观（科技 / 机甲）、切实时 / 演示数据、立即刷新、接入状态栏、打开配置文件、开机启动（仅 .app）。
+菜单栏图标：左右键都出菜单。菜单里可以调仪表大小、切外观（科技 / 机甲）、切实时 / 演示数据、立即刷新、打开 reclaude 数据目录、打开配置文件、开机启动（仅 .app）。
 
 ## 10. 里程碑
 
 1. **v0 Demo**：多方案 + 模拟数据 + 三种场景切换 ✓
-2. **v1（当前）**：接入数据源，打包 `.app`，开机自启 ✓；选定科技仪表，加入模型额度（Fable）✓
-3. **v1.1**：阈值通知（例如 5h 用到 80% / 重置时提醒）
+2. **v1**：接入数据源，打包 `.app`，开机自启 ✓；选定科技仪表，加入模型额度（Fable）✓
+3. **v1.1（当前）**：改为读取 reclaude 当前账号的用量 ✓
+4. **v1.2**：阈值通知（例如 5h 用到 80% / 重置时提醒）
