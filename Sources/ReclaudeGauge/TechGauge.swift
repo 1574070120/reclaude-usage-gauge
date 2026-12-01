@@ -172,10 +172,12 @@ struct TechGaugeView: View {
                     .frame(width: 162, height: 162)
                     .opacity(store.fresh ? 1 : 0)
                 mainDial(s, now: now)
-                centre(s, now: now)
             }
             .scaleEffect(Look.dialScale)
             .offset(y: Look.dialLift)
+            // Text stays out of the scale effect so it's drawn at its own size, not resampled.
+            centre(s, now: now)
+                .offset(y: Look.dialLift - 2)
 
             // Below the arc, stacked like fuel gauges: the week's reset clock over the strips' far end,
             // then the week, then the first per-model limit (which resets with the week).
@@ -323,7 +325,7 @@ struct TechGaugeView: View {
     /// Column widths shared by the rows and the reset label, so the label lines up with the strips' end.
     /// The chip column only exists where there's room for it; `shift` keeps the strips on the centre line.
     private var cols: (badge: CGFloat, strip: CGFloat, pct: CGFloat, chip: CGFloat, shift: CGFloat) {
-        let c: (CGFloat, CGFloat, CGFloat, CGFloat) = size.compact ? (40, 52, 28, 0) : (34, 52, 22, 17)
+        let c: (CGFloat, CGFloat, CGFloat, CGFloat) = size.compact ? (40, 52, 28, 0) : (34, 52, 24, 18)
         let right = c.2 + (c.3 > 0 ? 5 + c.3 : 0)
         return (c.0, c.1, c.2, c.3, (right - c.0) / 2)
     }
@@ -339,11 +341,11 @@ struct TechGaugeView: View {
             Color.clear.frame(width: c.badge, height: 1)
             HStack(spacing: 3) {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: size.compact ? 8.5 : 7, weight: .heavy))
+                    .font(.system(size: size.compact ? 9 : 7.5, weight: .heavy))
                 Text(Fmt.dayClock(w.resetsAt, now: now))
-                    .font(.num(size.compact ? 10.5 : 9, .semibold))
+                    .font(.num(size.compact ? 10.5 : 9, .bold))
             }
-            .foregroundStyle(Color.white.opacity(0.75))   // not the accent: that colour belongs to the 5h readout above
+            .foregroundStyle(Color.white.opacity(0.92))   // not the accent: that colour belongs to the 5h readout above
             .fixedSize()
             .frame(width: c.strip, alignment: .trailing)
             Color.clear.frame(width: c.pct, height: 1)
@@ -362,7 +364,7 @@ struct TechGaugeView: View {
         let cellW = (width - 2 * CGFloat(w.cells - 1)) / CGFloat(w.cells)
         let day = min(w.cells - 1, Int(w.elapsed(at: now) * Double(w.cells)))
         return HStack(spacing: 5) {
-            WindowBadge(text: label, size: size.compact ? 9 : 7.5, color: Look.accent.opacity(0.85))
+            WindowBadge(text: label, size: size.compact ? 9 : 8, color: Look.accent)
                 .frame(width: c.badge, alignment: .trailing)
             ZStack(alignment: .leading) {
                 ZStack(alignment: .leading) {
@@ -389,11 +391,11 @@ struct TechGaugeView: View {
             }
             .frame(width: width, height: height)
             Text(Fmt.pct(w.used))
-                .font(.num(size.compact ? 10.5 : 9, .bold))
+                .font(.num(size.compact ? 10.5 : 9.5, .heavy))
                 .foregroundStyle(tone)
                 .frame(width: c.pct, alignment: .leading)
             chipColumn(Group {
-                if chip && !w.idle { PaceChip(deviation: w.deviation(at: now), size: 7) }
+                if chip && !w.idle { PaceChip(deviation: w.deviation(at: now), size: 7.5) }
                 else { Color.clear.frame(height: 1) }
             })
         }
@@ -410,7 +412,7 @@ struct TechGaugeView: View {
         let tone = over ? Tone.heat(1) : Tone.heat(min(1, ratio) * 0.6)
         let text = (over ? "超 " : "剩 ") + Fmt.pct(abs(t.budget - t.used))
         return HStack(spacing: 5) {
-            WindowBadge(text: "今日", size: 7, color: Look.accent.opacity(0.85))
+            WindowBadge(text: "今日", size: 7.5, color: Look.accent)
                 .frame(width: c.badge, alignment: .trailing)
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.09))
@@ -422,7 +424,7 @@ struct TechGaugeView: View {
             .frame(width: c.strip, height: 5)
             .clipShape(RoundedRectangle(cornerRadius: 1))
             Text(text)
-                .font(.num(8.5, .bold))
+                .font(.num(9, .heavy))
                 .foregroundStyle(tone)
                 .fixedSize()
                 .frame(width: c.pct + (c.chip > 0 ? 5 + c.chip : 0), alignment: .leading)
@@ -436,27 +438,25 @@ struct TechGaugeView: View {
         let tone = s.color(at: now)
         return VStack(spacing: 1) {
             HStack(spacing: 4) {
-                WindowBadge(window: s, size: size.compact ? 10 : 8.5, color: Look.accent.opacity(0.9))
+                WindowBadge(window: s, size: size.compact ? 10 : 8.5, color: Look.accent)
                 Text(Fmt.pct(s.used))
-                    .font(.num(size.compact ? 13 : 11, .bold))
+                    .font(.num(size.compact ? 13 : 11, .heavy))
                     .foregroundStyle(tone)
-                    .shadow(color: tone.opacity(0.7), radius: 3)
                 if !s.idle {
                     PaceChip(deviation: s.deviation(at: now), size: size.compact ? 9.5 : 8)
                 }
             }
             Text(Fmt.clock(s.resetsAt))
-                .font(.num(26, .semibold))
+                .font(.num(24, .bold))
                 .foregroundStyle(Color.white)
-                .shadow(color: .white.opacity(0.35), radius: 4)
-                .frame(height: 30)
+                .frame(height: 25)
             Text(Fmt.left(s.remaining(at: now)))
-                .font(.num(12, .medium))
-                .foregroundStyle(Look.accent.opacity(0.9))
+                .font(.num(11.5, .bold))
+                .foregroundStyle(Look.accent)
             // Only when running ahead: when it runs out at the recent pace, if that's before the reset.
             if s.tone(at: now) != .calm, let dry = s.dryDate(at: now) {
                 Text("≈\(Fmt.clock(dry)) 用完")
-                    .font(.num(size.compact ? 8.5 : 7.5, .bold))
+                    .font(.num(size.compact ? 9 : 8, .heavy))
                     .foregroundStyle(Look.over)
                     .padding(.horizontal, 3)
                     .background(RoundedRectangle(cornerRadius: 2).fill(Look.over.opacity(0.16)))
@@ -502,13 +502,12 @@ struct TechBall: View {
             // Used / reset clock / time left — the same three facts as the big dial's centre.
             VStack(spacing: -1) {
                 Text(Fmt.pct(s.used))
-                    .font(.num(8.5, .bold))
+                    .font(.num(8.5, .heavy))
                     .foregroundStyle(tone)
-                    .shadow(color: tone.opacity(0.7), radius: 2)
-                Text(Fmt.clock(s.resetsAt)).font(.num(11, .semibold)).foregroundStyle(.white)
+                Text(Fmt.clock(s.resetsAt)).font(.num(11, .bold)).foregroundStyle(.white)
                 Text(Fmt.left(s.remaining(at: now)))
-                    .font(.num(8.5, .medium))
-                    .foregroundStyle(Look.accent.opacity(0.9))
+                    .font(.num(8.5, .bold))
+                    .foregroundStyle(Look.accent)
             }
         }
         .frame(width: Self.side, height: Self.side)

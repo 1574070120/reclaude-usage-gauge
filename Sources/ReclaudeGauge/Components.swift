@@ -119,7 +119,7 @@ struct WindowBadge: View {
             .foregroundStyle(color)
             .padding(.horizontal, size * 0.35)
             .padding(.vertical, size * 0.08)
-            .overlay(RoundedRectangle(cornerRadius: size * 0.3).strokeBorder(color, lineWidth: 0.8))
+            .overlay(RoundedRectangle(cornerRadius: size * 0.3).strokeBorder(color, lineWidth: 1))
     }
 }
 
@@ -182,8 +182,10 @@ struct HoverArea: NSViewRepresentable {
 extension View {
     /// Not a fresh reading: drain the colour from the usage. Countdown and reset clock stay crisp —
     /// a reset time doesn't go out of date.
-    func stale(_ on: Bool) -> some View {
-        saturation(on ? 0 : 1).animation(.easeInOut(duration: 0.4), value: on)
+    /// The filter only exists while stale: a filter renders the whole view offscreen, and scaled
+    /// that way text goes soft.
+    @ViewBuilder func stale(_ on: Bool) -> some View {
+        if on { saturation(0) } else { self }
     }
 }
 
