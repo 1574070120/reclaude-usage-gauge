@@ -2,7 +2,7 @@
 
 **Reclaude Gauge** 是 reclaude（`rec`）的 macOS 桌面用量仪表：一眼看清当前 reclaude 账号的 5 小时窗口什么时候重置（本地时间）、5h / 周 / 模型额度各用了多少，以及按当前节奏会不会提前用完。
 
-![机甲仪表 · 吃紧](docs/snapshots/tight.png)
+![机甲仪表 · 超计划](docs/snapshots/tight.png)
 
 ## 一键部署
 
@@ -34,7 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/1574070120/reclaude-usage-gauge/mai
 - **跟着 reclaude 走**：读取 reclaude 当前选中账号的用量，切换账号后仪表自动跟随
 - **不碰令牌、不联网**：用量由 reclaude 自己拉取，仪表只读本地文件
 - **不用点开**：仪表浮在所有窗口和全屏应用之上，重置钟点、剩余时长和各项额度常驻显示
-- **看节奏而不只是用量**：能量块对比 ▼ 时间游标，用得比时间快时颜色抬到琥珀
+- **看是否按计划在用**：▼ 游标是计划进度，旁边的 `+12` / `−30` / ✓ 直接说明超了、省了还是正好；配上工作时段后，周额度只按上班时间算进度，还会给出今日额度和这个 5h 窗口的周份额
 - **本地时区**：所有时间按系统时区显示，不出现 UTC
 - **机甲外观**：白色装甲 + 驾驶舱屏幕；三档大小；拖到屏幕边缘收成小球
 
@@ -49,7 +49,7 @@ curl -fsSL https://raw.githubusercontent.com/1574070120/reclaude-usage-gauge/mai
 ```bash
 swift run ReclaudeGauge                 # 直接跑，实时数据
 swift run ReclaudeGauge --parse-usage   # 检查能否读懂当前账号的 usage.json
-swift run ReclaudeGauge --demo tight    # 演示数据：easy | tight | critical
+swift run ReclaudeGauge --demo tight    # 演示数据：easy | roomy | tight | overdraw | critical
 swift run ReclaudeGauge --snapshot docs/snapshots   # 重新导出截图
 scripts/bundle.sh                       # 只生成 dist/ReclaudeGauge.app
 ```

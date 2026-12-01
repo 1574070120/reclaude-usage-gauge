@@ -4,7 +4,9 @@ import SwiftUI
 //
 // A 270° instrument dial, read like a car's digital cluster:
 //   LED blocks       = quota used (one block ≈ 2.5%)
-//   ▼ bug + slit     = how far through the window we are; blocks past the bug = ahead of pace
+//   ▼ bug + slit     = how far through the plan we are; blocks past the bug = ahead of plan
+//   cyan slit + ◆    = the week's share of this window; blocks past it = overdrawing the week
+//   +12 / −30 / ✓    = points ahead of / behind / on plan
 //   dim-lit blocks   = the stretch you'd be locked out at this pace
 //   red ticks        = the critical zone
 //   inner spectrum   = when the quota was spent (same time axis as the scale)
@@ -112,6 +114,46 @@ struct Triangle: Shape {
     }
 }
 
+/// Small diamond inside the arc marking the week's share of this window.
+struct ShareMark: View {
+    var turn: Double
+    var radius: CGFloat
+
+    var body: some View {
+        GeometryReader { g in
+            let a = turn * 2 * .pi
+            Rectangle()
+                .frame(width: 4, height: 4)
+                .rotationEffect(.degrees(45))
+                .position(x: g.size.width / 2 + sin(a) * radius,
+                          y: g.size.height / 2 - cos(a) * radius)
+        }
+    }
+}
+
+/// +12 ahead of plan (orange) · −30 well behind it (cyan: there's room to use more) · ✓ on plan.
+struct PaceChip: View {
+    var deviation: Double
+    var size: CGFloat
+
+    var body: some View {
+        let p = Int((deviation * 100).rounded())
+        let (text, fill): (String?, Color) =
+            p > Int(Pace.onPlan * 100) ? ("+\(p)", Look.over)
+            : p < -Int((Tone.tightGap * 100).rounded()) ? ("−\(-p)", Look.roomy)
+            : (nil, Tone.heat(0))
+        Group {
+            if let text { Text(text).font(.num(size, .heavy)) }
+            else { Image(systemName: "checkmark").font(.system(size: size * 0.85, weight: .black)) }
+        }
+        .foregroundStyle(Color.black.opacity(0.82))
+        .padding(.horizontal, size * 0.3)
+        .frame(minHeight: size * 1.3)
+        .background(RoundedRectangle(cornerRadius: size * 0.25).fill(fill))
+        .fixedSize()
+    }
+}
+
 struct TechGaugeView: View {
     @ObservedObject var store: UsageStore
     var size: WidgetSize = .large
@@ -137,12 +179,15 @@ struct TechGaugeView: View {
 
             // Below the arc, stacked like fuel gauges: the week's reset clock over the strips' far end,
             // then the week, then the first per-model limit (which resets with the week).
-            VStack(spacing: 3) {
+            VStack(spacing: rowGap) {
                 if store.hasSecondary {
                     VStack(spacing: 1) {
                         resetLabel(w, now: now)
-                        gaugeRow(w, label: Fmt.tag(w), now: now)
+                        gaugeRow(w, label: Fmt.tag(w), now: now, chip: true, today: showsToday)
                     }
+                }
+                if showsToday, let t = store.today {
+                    todayRow(t)
                 }
                 if let m = store.models.first {
                     gaugeRow(m.window, label: String(m.name.uppercased().prefix(6)), now: now)
@@ -178,7 +223,7 @@ struct TechGaugeView: View {
         let tone = s.color(at: now)
         let n = Look.leds
         let lit = min(n, Int((s.used * Double(n)).rounded()))
-        let e = s.elapsed(at: now)
+        let e = s.planned(at: now)
         let band = Look.band, gap = Look.ledGap
 
         return ZStack {
@@ -222,6 +267,16 @@ struct TechGaugeView: View {
             Bug(turn: TechScale.turn(e), radius: 73)
                 .foregroundStyle(Color.white)
                 .shadow(color: .white.opacity(0.7), radius: 2)
+
+            if let share = s.share {
+                RingNeedle(turn: TechScale.turn(share), length: band + 2, width: 1.4)
+                    .foregroundStyle(Look.roomy)
+                    .shadow(color: Look.roomy.opacity(0.9), radius: 2)
+                    .frame(width: 124, height: 124)
+                ShareMark(turn: TechScale.turn(share), radius: 49)
+                    .foregroundStyle(Look.roomy)
+                    .shadow(color: Look.roomy.opacity(0.8), radius: 2)
+            }
         }
         .animation(.easeOut(duration: 0.5), value: s.used)
     }
@@ -252,16 +307,29 @@ struct TechGaugeView: View {
             .mask(ScaleSector())   // stays over the scale; the open bottom belongs to the rows
     }
 
+    /// Today's row needs room the small size doesn't have.
+    private var showsToday: Bool { !size.compact && store.hasSecondary && store.today != nil }
+
+    private var rowGap: CGFloat { showsToday && !store.models.isEmpty ? 2 : 3 }
+
     /// Rows sit under the arc's open end, inside the display recess.
     private var rowsOffset: CGFloat {
-        let lines = (store.hasSecondary ? 2 : 0) + (store.models.isEmpty ? 0 : 1)
+        let lines = (store.hasSecondary ? 2 : 0) + (store.models.isEmpty ? 0 : 1) + (showsToday ? 1 : 0)
         let base: CGFloat = 60
+        if lines >= 4 { return base - 10 }
         return lines >= 3 ? base - (size.compact ? 8 : 7) : base
     }
 
     /// Column widths shared by the rows and the reset label, so the label lines up with the strips' end.
-    private var cols: (badge: CGFloat, strip: CGFloat, pct: CGFloat, shift: CGFloat) {
-        size.compact ? (40, 52, 28, -6) : (34, 52, 24, -5)
+    /// The chip column only exists where there's room for it; `shift` keeps the strips on the centre line.
+    private var cols: (badge: CGFloat, strip: CGFloat, pct: CGFloat, chip: CGFloat, shift: CGFloat) {
+        let c: (CGFloat, CGFloat, CGFloat, CGFloat) = size.compact ? (40, 52, 28, 0) : (34, 52, 22, 17)
+        let right = c.2 + (c.3 > 0 ? 5 + c.3 : 0)
+        return (c.0, c.1, c.2, c.3, (right - c.0) / 2)
+    }
+
+    @ViewBuilder private func chipColumn(_ content: some View) -> some View {
+        if cols.chip > 0 { content.frame(width: cols.chip, alignment: .leading) }
     }
 
     /// ↻ 周二 18:00 — the strips are the week's time axis, so the reset clock sits over their right end.
@@ -279,16 +347,20 @@ struct TechGaugeView: View {
             .fixedSize()
             .frame(width: c.strip, alignment: .trailing)
             Color.clear.frame(width: c.pct, height: 1)
+            chipColumn(Color.clear.frame(height: 1))
         }
         .offset(x: c.shift)
     }
 
     /// [7D] ▮▮▮▮▯▯▯ 64% — badge column is fixed so the strips line up under each other.
-    private func gaugeRow(_ w: UsageWindow, label: String, now: Date) -> some View {
+    private func gaugeRow(_ w: UsageWindow, label: String, now: Date, chip: Bool = false, today: Bool = false) -> some View {
         let c = cols
         let width = c.strip, height: CGFloat = 5
         let tone = w.color(at: now)
         let cells = Cells(count: w.cells, gap: 2, radius: 0.8)
+        let plan = w.planned(at: now)
+        let cellW = (width - 2 * CGFloat(w.cells - 1)) / CGFloat(w.cells)
+        let day = min(w.cells - 1, Int(w.elapsed(at: now) * Double(w.cells)))
         return HStack(spacing: 5) {
             WindowBadge(text: label, size: size.compact ? 9 : 7.5, color: Look.accent.opacity(0.85))
                 .frame(width: c.badge, alignment: .trailing)
@@ -300,23 +372,63 @@ struct TechGaugeView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .mask(cells)
                         .shadow(color: tone.opacity(0.8), radius: 3)
-                    Rectangle().frame(width: 3).offset(x: width * w.elapsed(at: now) - 1.5)
+                    Rectangle().frame(width: 3).offset(x: width * plan - 1.5)
                         .blendMode(.destinationOut)
                 }
                 .compositingGroup()
+                if today {
+                    // Today's cell, tied to the 今日 row below.
+                    RoundedRectangle(cornerRadius: 1)
+                        .strokeBorder(Color.white.opacity(0.75), lineWidth: 0.6)
+                        .frame(width: cellW + 1.6, height: height + 1.6)
+                        .offset(x: CGFloat(day) * (cellW + 2) - 0.8)
+                }
                 Rectangle().fill(Color.white)
                     .frame(width: 1.4, height: height + 5)
-                    .offset(x: width * w.elapsed(at: now) - 0.7)
+                    .offset(x: width * plan - 0.7)
             }
             .frame(width: width, height: height)
             Text(Fmt.pct(w.used))
                 .font(.num(size.compact ? 10.5 : 9, .bold))
                 .foregroundStyle(tone)
                 .frame(width: c.pct, alignment: .leading)
+            chipColumn(Group {
+                if chip && !w.idle { PaceChip(deviation: w.deviation(at: now), size: 7) }
+                else { Color.clear.frame(height: 1) }
+            })
         }
         // Badge column is wider than the % column: shift so the strip itself sits on the centre line.
         .offset(x: c.shift)
         .animation(.easeOut(duration: 0.5), value: w.used)
+    }
+
+    /// [今日] ▬▬▬▭ 剩 6% — today's slice of the week, so the week's plan reads as "how much is left today".
+    private func todayRow(_ t: DayBudget) -> some View {
+        let c = cols
+        let ratio = t.budget > 0 ? t.used / t.budget : (t.used > 0 ? 2 : 0)
+        let over = ratio > 1
+        let tone = over ? Tone.heat(1) : Tone.heat(min(1, ratio) * 0.6)
+        let text = (over ? "超 " : "剩 ") + Fmt.pct(abs(t.budget - t.used))
+        return HStack(spacing: 5) {
+            WindowBadge(text: "今日", size: 7, color: Look.accent.opacity(0.85))
+                .frame(width: c.badge, alignment: .trailing)
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.09))
+                Rectangle().fill(tone)
+                    .frame(width: c.strip * min(1, ratio))
+                    .shadow(color: tone.opacity(0.8), radius: 3)
+                RoundedRectangle(cornerRadius: 1).strokeBorder(Color.white.opacity(0.75), lineWidth: 0.6)
+            }
+            .frame(width: c.strip, height: 5)
+            .clipShape(RoundedRectangle(cornerRadius: 1))
+            Text(text)
+                .font(.num(8.5, .bold))
+                .foregroundStyle(tone)
+                .fixedSize()
+                .frame(width: c.pct + (c.chip > 0 ? 5 + c.chip : 0), alignment: .leading)
+        }
+        .offset(x: c.shift)
+        .animation(.easeOut(duration: 0.5), value: t.used)
     }
 
     /// [5H] 16% / 20:20 / 3h36 — the reset clock is the headline, time left under it.
@@ -329,6 +441,9 @@ struct TechGaugeView: View {
                     .font(.num(size.compact ? 13 : 11, .bold))
                     .foregroundStyle(tone)
                     .shadow(color: tone.opacity(0.7), radius: 3)
+                if !s.idle {
+                    PaceChip(deviation: s.deviation(at: now), size: size.compact ? 9.5 : 8)
+                }
             }
             Text(Fmt.clock(s.resetsAt))
                 .font(.num(26, .semibold))
@@ -338,6 +453,15 @@ struct TechGaugeView: View {
             Text(Fmt.left(s.remaining(at: now)))
                 .font(.num(12, .medium))
                 .foregroundStyle(Look.accent.opacity(0.9))
+            // Only when running ahead: when it runs out at the recent pace, if that's before the reset.
+            if s.tone(at: now) != .calm, let dry = s.dryDate(at: now) {
+                Text("≈\(Fmt.clock(dry)) 用完")
+                    .font(.num(size.compact ? 8.5 : 7.5, .bold))
+                    .foregroundStyle(Look.over)
+                    .padding(.horizontal, 3)
+                    .background(RoundedRectangle(cornerRadius: 2).fill(Look.over.opacity(0.16)))
+                    .padding(.top, 1)
+            }
         }
         .offset(y: -2)
     }

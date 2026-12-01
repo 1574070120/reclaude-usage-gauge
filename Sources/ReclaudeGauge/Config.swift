@@ -42,6 +42,15 @@ struct MeterConfig: Codable {
     var tight: Double?
     /// Red at this used%. Default 90.
     var critical: Double?
+    /// Working hours, e.g. { "days": "1-5", "hours": "10-19" }. With it the week's pace only moves during
+    /// work time and the 5h dial shows the week's share. None = every hour counts the same.
+    var plan: Plan?
+
+    struct Plan: Codable {
+        var days: String?
+        var hours: String?
+        var workPlan: WorkPlan? { WorkPlan(days: days ?? "1-5", hours: hours ?? "10-19") }
+    }
 
     static let standard = MeterConfig(
         metrics: [

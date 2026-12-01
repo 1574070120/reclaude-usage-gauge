@@ -5,6 +5,10 @@ enum Look {
     /// Small text, badges, the seconds sweep.
     static let accent = Color(red: 1.0, green: 0.80, blue: 0.20)
     static let tick = Color.white.opacity(0.5)
+    /// Ahead of plan.
+    static let over = Color(red: 0.98, green: 0.60, blue: 0.20)
+    /// Well behind plan, and the week's share mark: there's room to use more.
+    static let roomy = Color(red: 0.13, green: 0.83, blue: 0.93)
 
     /// LED blocks on the main arc: few, chunky ones.
     static let leds = 20

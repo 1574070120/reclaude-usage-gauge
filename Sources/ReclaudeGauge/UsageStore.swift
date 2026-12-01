@@ -13,6 +13,8 @@ struct UsageWindow {
     var samples: [CGPoint] = []
     /// No window is open yet (nothing used since the last reset): the countdown holds at full length.
     var idle = false
+    /// How far into this window the week can afford to go (headline window only). nil = unknown or no plan.
+    var share: Double?
 
     func remaining(at now: Date) -> TimeInterval { max(0, resetsAt.timeIntervalSince(now)) }
 
@@ -76,9 +78,56 @@ struct UsageWindow {
         return Double(a.y + (b.y - a.y) * t)
     }
 
+    /// How far through its plan the window is — the ▼ bug. Windows longer than a day follow the
+    /// work plan when there is one; shorter ones, and weeks without a plan, follow the clock.
+    func planned(at now: Date) -> Double {
+        guard length > 86400, Pace.plan != nil else { return elapsed(at: now) }
+        let total = Pace.work(startsAt, resetsAt)
+        guard total > 0 else { return elapsed(at: now) }
+        return min(1, max(0, Pace.work(startsAt, min(now, resetsAt)) / total))
+    }
+
+    /// What should be used by now: the plan, or the week's share of this window if that's tighter.
+    func target(at now: Date) -> Double { min(planned(at: now), share ?? 1) }
+
+    /// Points ahead of (+) or behind (−) the plan.
+    func deviation(at now: Date) -> Double { idle ? 0 : used - target(at: now) }
+
+    /// Used at an earlier moment, from the recorded trace. 0 before the window opened; nil when nothing
+    /// was recorded that far back (the app wasn't running), so callers don't guess.
+    func used(at d: Date, now: Date) -> Double? {
+        let f = d.timeIntervalSince(startsAt) / length
+        if f <= 0 { return 0 }
+        if f >= elapsed(at: now) { return used }
+        if !samples.isEmpty {
+            return samples.last(where: { Double($0.x) <= f }).map { Double($0.y) }
+        }
+        return activity.isEmpty ? nil : value(at: f, now: now)
+    }
+
+    /// When it runs out at the recent pace (the last 45 minutes of readings, else the window's average).
+    /// nil = it lasts until reset.
+    func dryDate(at now: Date) -> Date? {
+        guard !idle else { return nil }
+        guard used < 1 else { return now }
+        let recent = samples.map { (t: startsAt.addingTimeInterval(Double($0.x) * length), used: Double($0.y)) }
+        var rate: Double
+        if let first = recent.first(where: { now.timeIntervalSince($0.t) <= 45 * 60 }),
+           now.timeIntervalSince(first.t) >= 10 * 60 {
+            rate = (used - first.used) / now.timeIntervalSince(first.t)
+        } else {
+            let spent = min(now, resetsAt).timeIntervalSince(startsAt)
+            guard spent > 60 else { return nil }
+            rate = used / spent
+        }
+        guard rate > 0 else { return nil }
+        let d = now.addingTimeInterval((1 - used) / rate)
+        return d < resetsAt ? d : nil
+    }
+
     func tone(at now: Date) -> Tone {
         if used >= Tone.criticalAt { return .critical }
-        if used - elapsed(at: now) > Tone.tightGap { return .tight }
+        if deviation(at: now) > Tone.tightGap { return .tight }
         return .calm
     }
 
@@ -125,13 +174,15 @@ enum Tone {
 }
 
 enum Scenario: String, CaseIterable, Identifiable {
-    case easy, tight, critical
+    case easy, roomy, tight, overdraw, critical
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .easy: return "从容"
-        case .tight: return "吃紧"
+        case .easy: return "计划内"
+        case .roomy: return "有余量"
+        case .tight: return "超计划"
+        case .overdraw: return "透支周额度"
         case .critical: return "告急"
         }
     }
@@ -154,6 +205,8 @@ final class UsageStore: ObservableObject {
     @Published var fresh = true
     /// Why we're not fresh, in words — the one place the UI needs a sentence.
     @Published var note: String?
+    /// Today's slice of the weekly quota. nil = can't tell (no reading from before today).
+    @Published var today: DayBudget?
 
     private struct Held {
         var window: UsageReading.Window
@@ -192,6 +245,7 @@ final class UsageStore: ObservableObject {
         if let scenario {
             (session, weekly) = UsageStore.mock(scenario, now: now)
             models = UsageStore.mockModels(weekly)
+            today = UsageStore.mockToday(scenario)
         } else {
             session = UsageWindow(used: 0, resetsAt: now.addingTimeInterval(Self.fiveHours), length: Self.fiveHours, idle: true)
             weekly = UsageWindow(used: 0, resetsAt: now.addingTimeInterval(Self.sevenDays), length: Self.sevenDays, idle: true)
@@ -206,6 +260,7 @@ final class UsageStore: ObservableObject {
         if let s {
             (session, weekly) = UsageStore.mock(s, now: now)
             models = UsageStore.mockModels(weekly)
+            today = UsageStore.mockToday(s)
             hasSecondary = true
             fresh = true
             note = nil
@@ -268,6 +323,7 @@ final class UsageStore: ObservableObject {
         }
         Tone.tightGap = (config.tight ?? 10) / 100
         Tone.criticalAt = (config.critical ?? 90) / 100
+        Pace.plan = config.plan?.workPlan
     }
 
     // MARK: Sources
@@ -363,6 +419,7 @@ final class UsageStore: ObservableObject {
         hasSecondary = windows.count > 1
         weekly = hasSecondary ? windows[1]
             : UsageWindow(used: 0, resetsAt: Date().addingTimeInterval(Self.sevenDays), length: Self.sevenDays, idle: true)
+        if hasSecondary { session.share = Pace.share(session: session, weekly: weekly, now: Date()) }
         models = zip(specs, windows).dropFirst(2).map { ModelUsage(name: $0.0.name, window: $0.1) }
         judge()
     }
@@ -370,6 +427,8 @@ final class UsageStore: ObservableObject {
     /// Fresh = the headline reading is recent enough to stand behind. Otherwise say why, once, in words.
     private func judge() {
         guard scenario == nil else { return }
+        let t = hasSecondary ? Pace.today(weekly, now: now) : nil
+        if t != today { today = t }
         let ok = lastSync.map { now.timeIntervalSince($0) < staleAfter } ?? false
         fresh = ok
         if ok && configError == nil { note = nil; return }
@@ -425,16 +484,33 @@ final class UsageStore: ObservableObject {
             if sum > 0 { act = act.map { $0 / sum * used } }
             return UsageWindow(used: used, resetsAt: now.addingTimeInterval(inSec), length: len, activity: act)
         }
+        func shared(_ s: UsageWindow, _ share: Double) -> UsageWindow { var s = s; s.share = share; return s }
         switch s {
         case .easy:
-            return (w(0.28, 3 * 3600 + 41 * 60 + 12, fiveHours),
-                    w(0.22, 4 * 86400 + 6 * 3600, sevenDays))
+            return (shared(w(0.28, 3 * 3600 + 41 * 60 + 12, fiveHours), 0.55),
+                    w(0.38, 4 * 86400 + 6 * 3600, sevenDays))
+        case .roomy:
+            return (shared(w(0.18, 39 * 60, fiveHours), 0.55),
+                    w(0.22, 3 * 86400, sevenDays))
         case .tight:
-            return (w(0.71, 2 * 3600 + 8 * 60 + 40, fiveHours),
-                    w(0.64, 2 * 86400 + 3 * 3600, sevenDays))
+            return (shared(w(0.71, 2 * 3600 + 8 * 60 + 40, fiveHours), 0.62),
+                    w(0.78, 2 * 86400 + 3 * 3600, sevenDays))
+        case .overdraw:
+            return (shared(w(0.62, 1 * 3600 + 30 * 60, fiveHours), 0.48),
+                    w(0.58, 3 * 86400 + 20 * 3600, sevenDays))
         case .critical:
             return (w(0.94, 38 * 60 + 5, fiveHours),
                     w(0.88, 19 * 3600 + 20 * 60, sevenDays))
+        }
+    }
+
+    static func mockToday(_ s: Scenario) -> DayBudget? {
+        switch s {
+        case .easy: return DayBudget(used: 0.06, budget: 0.12)
+        case .roomy: return DayBudget(used: 0.03, budget: 0.12)
+        case .tight: return DayBudget(used: 0.15, budget: 0.12)
+        case .overdraw: return DayBudget(used: 0.13, budget: 0.14)
+        case .critical: return DayBudget(used: 0.10, budget: 0.08)
         }
     }
 }
