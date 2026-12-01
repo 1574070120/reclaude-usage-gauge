@@ -101,8 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func retireOlderInstances() {
         let me = ProcessInfo.processInfo.processIdentifier
         for app in NSWorkspace.shared.runningApplications where app.processIdentifier != me {
-            let isMeter = app.bundleIdentifier == "local.reclaude-gauge"
-                || app.executableURL?.lastPathComponent == "ReclaudeGauge"
+            // Includes the pre-rename build (ClaudeMeter), which would otherwise draw a second dial.
+            let isMeter = ["local.reclaude-gauge", "local.claudemeter"].contains(app.bundleIdentifier ?? "")
+                || ["ReclaudeGauge", "ClaudeMeter"].contains(app.executableURL?.lastPathComponent ?? "")
             guard isMeter else { continue }
             if !app.terminate() { kill(app.processIdentifier, SIGTERM) }
         }
