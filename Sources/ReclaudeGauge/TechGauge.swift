@@ -408,9 +408,18 @@ struct TechGaugeView: View {
     private func todayRow(_ t: DayBudget) -> some View {
         let c = cols
         let ratio = t.budget > 0 ? t.used / t.budget : (t.used > 0 ? 2 : 0)
-        let over = ratio > 1
+        let left = t.budget - t.used
+        // Under half a point either way rounds to 0%: "剩 0%" / "超 0%" read as nonsense, so call it used up.
+        let spentOut = abs(left) < 0.005
+        let over = !spentOut && left < 0
         let tone = over ? Tone.heat(1) : Tone.heat(min(1, ratio) * 0.6)
-        let text = (over ? "超 " : "剩 ") + Fmt.pct(abs(t.budget - t.used))
+        let text = spentOut ? "用完" : (over ? "超 " : "剩 ") + Fmt.pct(abs(left))
+        // Today's budget is a pace, not a cap: going over borrows from the days left.
+        let help = spentOut
+            ? "今天按节奏分到的额度已用完；再用会从后几天匀，后几天的额度相应变少"
+            : over
+                ? "今天已超出按节奏分到的额度 \(Fmt.pct(-left))（整周额度），超出部分从后几天匀，后几天的额度相应变少"
+                : "今天按节奏还能用整周额度的 \(Fmt.pct(left))"
         return HStack(spacing: 5) {
             WindowBadge(text: "今日", size: 7.5, color: Look.accent)
                 .frame(width: c.badge, alignment: .trailing)
@@ -429,6 +438,7 @@ struct TechGaugeView: View {
                 .fixedSize()
                 .frame(width: c.pct + (c.chip > 0 ? 5 + c.chip : 0), alignment: .leading)
         }
+        .help(help)
         .offset(x: c.shift)
         .animation(.easeOut(duration: 0.5), value: t.used)
     }
