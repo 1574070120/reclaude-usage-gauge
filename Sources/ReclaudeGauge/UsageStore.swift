@@ -436,9 +436,14 @@ final class UsageStore: ObservableObject {
         note = (ok ? nil : lastSync).map { "\(why) · 上次同步 \(Fmt.dayClock($0, now: now))" } ?? why
     }
 
+    static func toMinute(_ d: Date) -> Date {
+        Date(timeIntervalSinceReferenceDate: (d.timeIntervalSinceReferenceDate / 60).rounded() * 60)
+    }
+
     private func window(_ r: UsageReading.Window, length: TimeInterval,
                         log: inout History.Log, at: Date) -> UsageWindow {
-        guard let resetsAt = r.resetsAt, resetsAt > Date() else {
+        // The service reports resets a hair before the minute (20:39:59.7): round so it reads 20:40.
+        guard let resetsAt = r.resetsAt.map(Self.toMinute), resetsAt > Date() else {
             log = History.Log()
             return UsageWindow(used: r.resetsAt == nil ? r.used : 0,
                                resetsAt: Date().addingTimeInterval(length), length: length, idle: true)

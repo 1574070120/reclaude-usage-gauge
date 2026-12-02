@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 var rows = [("5h", r.session), ("7d", r.weekly)]
                 rows += r.models.map { ($0.name, $0.window) }
                 for (name, w) in rows {
-                    print(name, Fmt.pct(w.used), w.resetsAt.map { Fmt.dayClock($0, now: Date()) } ?? "idle")
+                    print(name, Fmt.pct(w.used), w.resetsAt.map { Fmt.dayClock(UsageStore.toMinute($0), now: Date()) } ?? "idle")
                 }
             } catch { print("parse failed:", (error as? SourceError)?.message ?? "\(error)") }
             NSApp.terminate(nil)
@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         do {
                             let (w, _) = try await ExternalSource.read(m)
                             print(m.name, "·", m.window, "·", Fmt.pct(w.used), "·",
-                                  w.resetsAt.map { Fmt.dayClock($0, now: Date()) } ?? "未开窗")
+                                  w.resetsAt.map { Fmt.dayClock(UsageStore.toMinute($0), now: Date()) } ?? "未开窗")
                         } catch {
                             print(m.name, "· 失败：", (error as? SourceError)?.message ?? "\(error)")
                         }
