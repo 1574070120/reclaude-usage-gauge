@@ -48,6 +48,33 @@ struct LEDArc: Shape {
     }
 }
 
+/// The lit part of an LED band, the leading block, or the unlit rest — with a fractional block count
+/// so it can animate: blocks light (or go dark) one at a time as the count moves.
+struct LitArc: Shape {
+    enum Part { case lit, head, rest }
+    var count: Int
+    var lit: Double
+    var part: Part = .lit
+    var thickness: CGFloat
+    var gap: Double = 0.0068
+
+    var animatableData: Double {
+        get { lit }
+        set { lit = newValue }
+    }
+
+    func path(in r: CGRect) -> Path {
+        let l = min(count, max(0, Int(lit.rounded())))
+        let range: Range<Int>
+        switch part {
+        case .lit: range = 0..<l
+        case .head: range = max(0, l - 1)..<l
+        case .rest: range = l..<count
+        }
+        return LEDArc(count: count, range: range, thickness: thickness, gap: gap).path(in: r)
+    }
+}
+
 /// Radial ticks along the scale, drawn inward from the frame's edge.
 struct ScaleTicks: Shape {
     var count: Int
@@ -154,9 +181,27 @@ struct PaceChip: View {
     }
 }
 
+/// Shrinks the 176pt design for the smaller sizes. At full size it's left out entirely: even an
+/// identity scale effect is a transform, and layers rendered offscreen under one get resampled.
+private struct DesignScale: ViewModifier {
+    var scale: CGFloat
+    @ViewBuilder func body(content: Content) -> some View {
+        if scale == 1 { content } else { content.scaleEffect(scale) }
+    }
+}
+
 struct TechGaugeView: View {
     @ObservedObject var store: UsageStore
     var size: WidgetSize = .large
+    /// False for a moment after the dial appears: the bands and readouts then sweep up from zero.
+    @State private var booted = false
+    @Environment(\.snapshotMode) private var snapshotMode
+
+    /// What a band shows: nothing until the boot sweep, then the real value.
+    private func shown(_ v: Double) -> Double { booted || snapshotMode ? v : 0 }
+
+    /// Once a second, used to let the leading LED block breathe in step with the status lamp.
+    private var tick: Bool { Int(store.now.timeIntervalSinceReferenceDate) % 2 == 0 }
 
     var body: some View {
         let s = store.session, w = store.weekly, now = store.now
@@ -169,11 +214,12 @@ struct TechGaugeView: View {
 
             ZStack {
                 sweep(now: now, tone: s.color(at: now))
-                    .frame(width: 162, height: 162)
+                    .frame(width: 162 * k, height: 162 * k)
                     .opacity(store.fresh ? 1 : 0)
                 mainDial(s, now: now)
             }
-            .scaleEffect(Look.dialScale)
+            // Shrunk to fit the recess by drawing it smaller, not by scaling a rendered layer
+            // (that resamples the LED band and its glow, and they go soft).
             .offset(y: Look.dialLift)
             // Text stays out of the scale effect so it's drawn at its own size, not resampled.
             centre(s, now: now)
@@ -199,9 +245,13 @@ struct TechGaugeView: View {
         }
         .frame(width: 176, height: 176)
         .stale(!store.fresh)
-        .scaleEffect(size.scale)
+        .modifier(DesignScale(scale: size.scale))
         .frame(width: size.side, height: size.side)
         .help(store.note ?? "")
+        .onAppear {
+            guard !booted else { return }
+            withAnimation(.easeOut(duration: 1.1).delay(0.15)) { booted = true }
+        }
     }
 
     // MARK: Pieces
@@ -221,66 +271,65 @@ struct TechGaugeView: View {
             }
     }
 
+    /// The dial's size inside the recess.
+    private let k = Look.dialScale
+
     private func mainDial(_ s: UsageWindow, now: Date) -> some View {
         let tone = s.color(at: now)
         let n = Look.leds
         let lit = min(n, Int((s.used * Double(n)).rounded()))
+        let litNow = shown(s.used) * Double(n)
         let e = s.planned(at: now)
-        let band = Look.band, gap = Look.ledGap
+        let band = Look.band * k, gap = Look.ledGap
 
         return ZStack {
             // Scale: cyan ticks, red through the critical zone
-            ScaleTicks(count: 40, majorEvery: 10, within: 0...Tone.criticalAt)
+            ScaleTicks(count: 40, majorEvery: 10, minor: 3 * k, major: 6 * k, within: 0...Tone.criticalAt)
                 .stroke(Look.tick, lineWidth: 1)
-                .frame(width: 152, height: 152)
-            ScaleTicks(count: 40, majorEvery: 10, within: Tone.criticalAt...1)
+                .frame(width: 152 * k, height: 152 * k)
+            ScaleTicks(count: 40, majorEvery: 10, minor: 3 * k, major: 6 * k, within: Tone.criticalAt...1)
                 .stroke(Tone.heat(1), lineWidth: 1.4)
-                .shadow(color: Tone.heat(1).opacity(0.8), radius: 2)
-                .frame(width: 152, height: 152)
+                .frame(width: 152 * k, height: 152 * k)
 
             // Inner spectrum: when it was spent
             spectrum(s, tone: tone)
-                .frame(width: 124, height: 124)
+                .frame(width: 124 * k, height: 124 * k)
 
             // LED band
             ZStack {
-                LEDArc(count: n, range: lit..<n, thickness: band, gap: gap)
+                LitArc(count: n, lit: litNow, part: .rest, thickness: band, gap: gap)
                     .fill(Color.white.opacity(0.07))
                 if let dry = s.dryPoint(at: now) {
                     let from = max(lit, Int((dry * Double(n)).rounded(.down)))
                     LEDArc(count: n, range: from..<n, thickness: band, gap: gap)
                         .fill(tone.opacity(0.22))
                 }
-                LEDArc(count: n, range: 0..<lit, thickness: band, gap: gap)
+                LitArc(count: n, lit: litNow, thickness: band, gap: gap)
                     .fill(LinearGradient(colors: [tone.opacity(0.55), tone], startPoint: .bottomLeading, endPoint: .topTrailing))
-                    .shadow(color: tone.opacity(0.7), radius: 2.5)
-                LEDArc(count: n, range: (lit - 1)..<lit, thickness: band, gap: gap)
-                    .fill(Color.white.opacity(0.6))   // hot leading block
+                LitArc(count: n, lit: litNow, part: .head, thickness: band, gap: gap)
+                    .fill(Color.white.opacity(tick ? 0.7 : 0.3))   // hot leading block, breathing
+                    .animation(.easeInOut(duration: 0.9), value: tick)
                 RingNeedle(turn: TechScale.turn(e), length: band + 2, width: 4)
                     .blendMode(.destinationOut)
             }
             .compositingGroup()
-            .frame(width: 124, height: 124)
+            .frame(width: 124 * k, height: 124 * k)
 
             RingNeedle(turn: TechScale.turn(e), length: band + 4, width: 1.6)
                 .foregroundStyle(Color.white)
-                .shadow(color: .white.opacity(0.9), radius: 2)
-                .frame(width: 124, height: 124)
-            Bug(turn: TechScale.turn(e), radius: 73)
+                .frame(width: 124 * k, height: 124 * k)
+            Bug(turn: TechScale.turn(e), radius: 73 * k)
                 .foregroundStyle(Color.white)
-                .shadow(color: .white.opacity(0.7), radius: 2)
 
             if let share = s.share {
                 RingNeedle(turn: TechScale.turn(share), length: band + 2, width: 1.4)
                     .foregroundStyle(Look.roomy)
-                    .shadow(color: Look.roomy.opacity(0.9), radius: 2)
-                    .frame(width: 124, height: 124)
-                ShareMark(turn: TechScale.turn(share), radius: 49)
+                    .frame(width: 124 * k, height: 124 * k)
+                ShareMark(turn: TechScale.turn(share), radius: 49 * k)
                     .foregroundStyle(Look.roomy)
-                    .shadow(color: Look.roomy.opacity(0.8), radius: 2)
             }
         }
-        .animation(.easeOut(duration: 0.5), value: s.used)
+        .animation(.easeOut(duration: 0.6), value: s.used)
     }
 
     private func spectrum(_ s: UsageWindow, tone: Color) -> some View {
@@ -288,7 +337,7 @@ struct TechGaugeView: View {
         let peak = max(s.activity.max() ?? 0, 0.0001)
         return Spokes(turns: s.activity.indices.map { TechScale.turn((Double($0) + 0.5) / n) },
                       lengths: s.activity.map { $0 > 0 ? 1.5 + 7 * CGFloat($0 / peak) : 0 },
-                      inset: Look.band / 2 + 3.5)
+                      inset: (Look.band / 2 + 3.5) * k)
             .stroke(tone.opacity(0.7), style: StrokeStyle(lineWidth: 1.6, lineCap: .butt))
     }
 
@@ -370,10 +419,9 @@ struct TechGaugeView: View {
                 ZStack(alignment: .leading) {
                     cells.fill(Color.white.opacity(0.09))
                     Rectangle().fill(tone)
-                        .frame(width: width * w.used)
+                        .frame(width: width * shown(w.used))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .mask(cells)
-                        .shadow(color: tone.opacity(0.8), radius: 3)
                     Rectangle().frame(width: 3).offset(x: width * plan - 1.5)
                         .blendMode(.destinationOut)
                 }
@@ -390,8 +438,9 @@ struct TechGaugeView: View {
                     .offset(x: width * plan - 0.7)
             }
             .frame(width: width, height: height)
-            Text(Fmt.pct(w.used))
+            Text(Fmt.pct(shown(w.used)))
                 .font(.num(size.compact ? 10.5 : 9.5, .heavy))
+                .contentTransition(.numericText(value: w.used))
                 .foregroundStyle(tone)
                 .frame(width: c.pct, alignment: .leading)
             chipColumn(Group {
@@ -426,8 +475,7 @@ struct TechGaugeView: View {
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.09))
                 Rectangle().fill(tone)
-                    .frame(width: c.strip * min(1, ratio))
-                    .shadow(color: tone.opacity(0.8), radius: 3)
+                    .frame(width: c.strip * min(1, shown(ratio)))
                 RoundedRectangle(cornerRadius: 1).strokeBorder(Color.white.opacity(0.75), lineWidth: 0.6)
             }
             .frame(width: c.strip, height: 5)
@@ -449,9 +497,10 @@ struct TechGaugeView: View {
         return VStack(spacing: 1) {
             HStack(spacing: 4) {
                 WindowBadge(window: s, size: size.compact ? 10 : 8.5, color: Look.accent)
-                Text(Fmt.pct(s.used))
+                Text(Fmt.pct(shown(s.used)))
                     .font(.num(size.compact ? 13 : 11, .heavy))
                     .foregroundStyle(tone)
+                    .contentTransition(.numericText(value: s.used))
                 if !s.idle {
                     PaceChip(deviation: s.deviation(at: now), size: size.compact ? 9.5 : 8)
                 }
@@ -459,10 +508,12 @@ struct TechGaugeView: View {
             Text(Fmt.clock(s.resetsAt))
                 .font(.num(24, .bold))
                 .foregroundStyle(Color.white)
+                .contentTransition(.numericText())
                 .frame(height: 25)
             Text(Fmt.left(s.remaining(at: now)))
                 .font(.num(11.5, .bold))
                 .foregroundStyle(Look.accent)
+                .contentTransition(.numericText(countsDown: true))
             // Only when running ahead: when it runs out at the recent pace, if that's before the reset.
             if s.tone(at: now) != .calm, let dry = s.dryDate(at: now) {
                 Text("≈\(Fmt.clock(dry)) 用完")
@@ -474,6 +525,8 @@ struct TechGaugeView: View {
             }
         }
         .offset(y: -2)
+        .animation(.snappy(duration: 0.45), value: Fmt.clock(s.resetsAt))
+        .animation(.snappy(duration: 0.45), value: Fmt.left(s.remaining(at: now)))
     }
 }
 
@@ -506,7 +559,6 @@ struct TechBall: View {
             ZStack {
                 LEDArc(count: n, range: lit..<n, thickness: 4, gap: 0.012).fill(Color.white.opacity(0.1))
                 LEDArc(count: n, range: 0..<lit, thickness: 4, gap: 0.012).fill(tone)
-                    .shadow(color: tone.opacity(0.8), radius: 3)
             }
             .frame(width: ring, height: ring)
             // Used / reset clock / time left — the same three facts as the big dial's centre.

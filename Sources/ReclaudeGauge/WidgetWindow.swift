@@ -40,10 +40,11 @@ struct DockableWidget: View {
     var body: some View {
         ZStack {
             if dock.ball {
-                TechBall(store: store).transition(.opacity)
+                TechBall(store: store)
+                    .transition(.scale(scale: 0.5).combined(with: .opacity))
             } else {
                 TechGaugeView(store: store, size: size)
-                    .transition(.opacity)
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: dock.edge == .left ? .leading : .trailing)
