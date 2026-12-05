@@ -3,12 +3,12 @@
 # Safe to re-run (upgrades in place). Non-interactive, so AI agents can run it as-is.
 #
 #   scripts/install.sh                 # from a checkout
-#   curl -fsSL https://raw.githubusercontent.com/1574070120/reclaude-usage-gauge/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/follow-light/reclaude-usage-gauge/main/scripts/install.sh | bash
 #
 # Options: --no-open (don't launch)   Env: RECLAUDE_GAUGE_SRC (where to clone when piped)
 set -euo pipefail
 
-REPO="https://github.com/1574070120/reclaude-usage-gauge.git"
+REPO="https://github.com/follow-light/reclaude-usage-gauge.git"
 OPEN=1
 for arg in "$@"; do
   case "$arg" in

@@ -7,7 +7,7 @@
 ## 一键部署
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/1574070120/reclaude-usage-gauge/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/follow-light/reclaude-usage-gauge/main/scripts/install.sh | bash
 ```
 
 已经 clone 了仓库的话：
@@ -24,7 +24,7 @@ scripts/install.sh
 
 ```text
 在这台 Mac 上安装 Reclaude Gauge：运行
-curl -fsSL https://raw.githubusercontent.com/1574070120/reclaude-usage-gauge/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/follow-light/reclaude-usage-gauge/main/scripts/install.sh | bash
 脚本不需要交互，也不需要 sudo。成功的标志是输出里有"已启动"，并打印出 5h / 7d 的用量。
 如果报错缺少 swift，告诉我运行 xcode-select --install；如果提示没找到 reclaude 数据目录，告诉我先 rec login。
 ```
